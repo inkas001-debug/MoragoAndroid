@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,6 +27,20 @@ jobs:
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk out/Morago-build${{ github.run_number }}.apk
           ls -la out
+      - name: Verify APK
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          echo "build-tools: $BT"
+          $BT/apksigner verify --verbose --print-certs out/*.apk
+          $BT/aapt2 dump badging out/*.apk | head -20
+      - name: Publish release (download directly on the tablet)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build${{ github.run_number }}" out/*.apk \
+            --title "Morago build ${{ github.run_number }}" \
+            --notes "태블릿에서 이 페이지를 열고 Morago-build${{ github.run_number }}.apk 를 눌러 설치하세요." \
+            --latest
       - uses: actions/upload-artifact@v4
         with:
           name: Morago-apk-build${{ github.run_number }}
