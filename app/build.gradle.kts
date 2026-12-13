@@ -25,6 +25,10 @@ android {
             storePassword = "morago123"
             keyAlias = "morago"
             keyPassword = "morago123"
+            // 어떤 설치 프로그램에서도 받아들이도록 서명 방식을 모두 넣음
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
