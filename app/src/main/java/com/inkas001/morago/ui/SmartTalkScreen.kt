@@ -1,0 +1,361 @@
+package com.inkas001.morago.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.inkas001.morago.core.*
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+// MARK: - Smart Talk 로직
+
+data class SmartMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val original: String,
+    val translated: String,
+    val theirLangId: String,
+    val myLangId: String,
+    val replyLangId: String,
+    val replies: List<SmartReply> = emptyList(),
+    /** null: 만드는 중 / "": 완료 / 그 밖: 안내 문구 */
+    val replyNote: String? = null,
+)
+
+object SmartTalkModel {
+    val messages = mutableStateListOf<SmartMessage>()
+    var listening by mutableStateOf(false); private set
+    var partial by mutableStateOf("")
+    var level by mutableFloatStateOf(0f)
+    var errorMessage by mutableStateOf<String?>(null)
+    val expanded = mutableStateListOf<String>()
+    var selecting by mutableStateOf(false)
+    val selected = mutableStateListOf<String>()
+
+    private var listener: SpeechListener? = null
+    private var file: File? = null
+    private var heard = ""
+
+    fun load(context: Context) {
+        if (file != null) return
+        file = File(context.filesDir, "smarttalk.json")
+        try {
+            val arr = JSONArray(file!!.readText())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val ra = o.optJSONArray("replies") ?: JSONArray()
+                val replies = (0 until ra.length()).map {
+                    val r = ra.getJSONObject(it)
+                    SmartReply(r.optString("text"), r.optString("meaning"), r.optString("reading"))
+                }
+                val note = if (o.has("replyNote")) o.getString("replyNote") else "추천 답변을 만들지 못했습니다."
+                messages.add(SmartMessage(o.getString("id"), o.getString("original"), o.getString("translated"),
+                    o.getString("theirLangId"), o.getString("myLangId"), o.optString("replyLangId", o.getString("theirLangId")),
+                    replies, note))
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun save() {
+        val arr = JSONArray()
+        messages.forEach { m ->
+            val ra = JSONArray()
+            m.replies.forEach { ra.put(JSONObject().put("text", it.text).put("meaning", it.meaning).put("reading", it.reading)) }
+            val o = JSONObject().put("id", m.id).put("original", m.original).put("translated", m.translated)
+                .put("theirLangId", m.theirLangId).put("myLangId", m.myLangId).put("replyLangId", m.replyLangId).put("replies", ra)
+            if (m.replyNote != null) o.put("replyNote", m.replyNote)
+            arr.put(o)
+        }
+        try { file?.writeText(arr.toString()) } catch (_: Exception) {}
+    }
+
+    fun toggle(context: Context) {
+        if (listening) { listener?.finishNow(); return }
+        val from = Lang.find(AppSettings.smartTheirLangId)
+        val to = Lang.find(AppSettings.smartMyLangId)
+        if (from.id == to.id) { errorMessage = "왼쪽과 오른쪽 언어가 같습니다."; return }
+        PackManager.ensure(from, to) { start(context, from, to) }
+    }
+
+    private fun start(context: Context, from: Lang, to: Lang) {
+        Speaker.stop()
+        errorMessage = null
+        val l = listener ?: SpeechListener(context.applicationContext).also { listener = it }
+        heard = ""; partial = ""
+        l.onPartial = { partial = it }
+        l.onFinal = { heard = it; partial = it }
+        l.onRms = { level = ((it + 2f) / 12f).coerceIn(0f, 1f) }
+        l.onError = { errorMessage = it }
+        l.onEnd = {
+            val text = heard.ifBlank { partial }.trim()
+            listening = false; partial = ""; level = 0f
+            if (text.isNotEmpty()) add(text, from, to)
+        }
+        listening = true
+        l.start(from, continuous = false)
+    }
+
+    fun finish() { listener?.finishNow() }
+
+    fun cancel() {
+        listener?.stop()
+        listening = false; partial = ""; level = 0f
+    }
+
+    private fun add(text: String, their: Lang, my: Lang) {
+        val msg = SmartMessage(original = text, translated = "번역 중…", theirLangId = their.id, myLangId = my.id,
+            replyLangId = ReplySuggester.replyLanguage(their, my).id)
+        val context = messages.takeLast(3).map { it.original }
+        messages.add(msg); save()
+        appScope.launch {
+            val t = TranslationService.translate(text, their, my, 6000, context)
+            update(msg.id) { it.copy(translated = t ?: "⚠️ 번역하지 못했습니다.") }
+        }
+        makeReplies(msg.id, text, context, their, my)
+    }
+
+    fun regenerate(m: SmartMessage) {
+        update(m.id) { it.copy(replies = emptyList(), replyNote = null) }
+        val context = messages.takeWhile { it.id != m.id }.takeLast(3).map { it.original }
+        makeReplies(m.id, m.original, context, Lang.find(m.theirLangId), Lang.find(m.myLangId))
+    }
+
+    private fun makeReplies(id: String, text: String, context: List<String>, their: Lang, my: Lang) {
+        appScope.launch {
+            try {
+                val r = ReplySuggester.suggest(text, context, their, my)
+                update(id) { it.copy(replies = r, replyNote = "") }
+            } catch (e: Exception) {
+                update(id) { it.copy(replyNote = e.message ?: "추천 답변을 만들지 못했습니다.") }
+            }
+        }
+    }
+
+    fun isExpanded(m: SmartMessage) = m.id in expanded || m.id == messages.lastOrNull()?.id
+    fun toggleExpanded(m: SmartMessage) { if (m.id in expanded) expanded.remove(m.id) else expanded.add(m.id) }
+
+    fun speakOriginal(m: SmartMessage) {
+        val key = "msg-${m.id}"
+        if (Speaker.speakingId == key) { Speaker.stop(); return }
+        Speaker.speak(m.original, Lang.find(m.theirLangId), id = key)
+    }
+
+    fun speakReply(r: SmartReply, langId: String, slow: Boolean = false) {
+        if (listening) return
+        Speaker.speak(r.text, Lang.find(langId), rate = AppSettings.speechRate * (if (slow) 0.75f else 1f), id = "r-${r.text}")
+    }
+
+    private fun update(id: String, change: (SmartMessage) -> SmartMessage) {
+        val i = messages.indexOfFirst { it.id == id }
+        if (i >= 0) { messages[i] = change(messages[i]); save() }
+    }
+
+    fun delete(id: String) { messages.removeAll { it.id == id }; save() }
+
+    fun deleteSelected() {
+        messages.removeAll { it.id in selected }
+        selected.clear(); save()
+        if (messages.isEmpty()) selecting = false
+    }
+}
+
+// MARK: - Smart Talk 화면
+
+@Composable
+fun SmartTalkScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val m = SmartTalkModel
+    val withMic = rememberWithMic { m.errorMessage = "마이크 권한을 허용해 주세요." }
+    LaunchedEffect(Unit) { m.load(context) }
+    DisposableEffect(Unit) { onDispose { m.cancel(); Speaker.stop(); m.selecting = false; m.selected.clear() } }
+    val listState = rememberLazyListState()
+    val last = m.messages.lastOrNull()
+    LaunchedEffect(m.messages.size, last?.replies?.size, m.listening) {
+        val n = m.messages.size + (if (m.listening) 1 else 0)
+        if (n > 0) listState.animateScrollToItem(n - 1)
+    }
+
+    Column(Modifier.fillMaxSize().background(MColors.page)) {
+        TopBar("Smart Talk", onBack = { m.cancel(); onBack() }) {
+            AIChip()
+            IconButton(onClick = { if (m.selecting) { m.selecting = false; m.selected.clear() } else { Speaker.stop(); m.selecting = true } },
+                enabled = m.messages.isNotEmpty() || m.selecting) { Icon(Icons.Filled.EditNote, "편집") }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            LangChip(AppSettings.smartTheirLangId, { AppSettings.updateSmartTheirLang(it) }, Modifier.weight(1f),
+                icon = Icons.Filled.Hearing, enabled = !m.listening)
+            IconButton(onClick = {
+                val t = AppSettings.smartTheirLangId
+                AppSettings.updateSmartTheirLang(AppSettings.smartMyLangId); AppSettings.updateSmartMyLang(t)
+            }, enabled = !m.listening) { Icon(Icons.Filled.SwapHoriz, "바꾸기", tint = MColors.purple) }
+            LangChip(AppSettings.smartMyLangId, { AppSettings.updateSmartMyLang(it) }, Modifier.weight(1f),
+                icon = Icons.AutoMirrored.Filled.Chat, enabled = !m.listening)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            if (m.messages.isEmpty() && !m.listening) {
+                Text("아래 버튼을 누르고 상대의 ${Lang.find(AppSettings.smartTheirLangId).name}를 들려주세요.\n번역과 함께 대답할 말 4가지를 추천해 드립니다.",
+                    color = MColors.secondaryText, fontSize = 14.sp, modifier = Modifier.padding(top = 80.dp, start = 24.dp, end = 24.dp))
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(m.messages, key = { it.id }) { msg -> SmartRow(msg) }
+                if (m.listening) item {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color.White).padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("  " + m.partial.ifBlank { "듣는 중…" }, fontSize = 16.sp, color = MColors.secondaryText)
+                    }
+                }
+            }
+        }
+        when {
+            m.listening -> ListeningPanel(Lang.find(AppSettings.smartTheirLangId), "", m.level) { m.finish() }
+            m.selecting -> DeleteBar(
+                allSelected = m.selected.size == m.messages.size && m.messages.isNotEmpty(),
+                hasSelection = m.selected.isNotEmpty(),
+                onExit = { m.selecting = false; m.selected.clear() },
+                onAll = { if (m.selected.size == m.messages.size) m.selected.clear() else { m.selected.clear(); m.selected.addAll(m.messages.map { it.id }) } },
+                onDelete = { m.deleteSelected() })
+            else -> Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                m.errorMessage?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
+                MicButton(Lang.find(AppSettings.smartTheirLangId).name, Color.Black, Color.White, Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
+                    withMic { m.toggle(context) }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SmartRow(msg: SmartMessage) {
+    val context = LocalContext.current
+    val m = SmartTalkModel
+    var menu by remember { mutableStateOf(false) }
+    val isLast = msg.id == m.messages.lastOrNull()?.id
+    val open = m.isExpanded(msg)
+    Row(verticalAlignment = Alignment.Top) {
+        if (m.selecting) {
+            Icon(if (msg.id in m.selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                tint = if (msg.id in m.selected) MColors.purple else MColors.secondaryText,
+                modifier = Modifier.padding(top = 12.dp, end = 8.dp).clickable {
+                    if (msg.id in m.selected) m.selected.remove(msg.id) else m.selected.add(msg.id)
+                })
+        }
+        Box(Modifier.weight(1f)) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MColors.bubble)
+                    .combinedClickable(
+                        onClick = { if (m.selecting) { if (msg.id in m.selected) m.selected.remove(msg.id) else m.selected.add(msg.id) } },
+                        onLongClick = { if (!m.selecting) menu = true },
+                    )
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(msg.original, fontSize = 16.sp)
+                HorizontalDivider(color = Color.White)
+                Text(msg.translated, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                    color = if (msg.translated.startsWith("⚠️")) Color.Red else Color(0xFF1C1C1E))
+                val playing = Speaker.speakingId == "msg-${msg.id}"
+                Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !m.selecting) { m.speakOriginal(msg) }.padding(2.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (playing) Icons.Filled.StopCircle else Icons.Filled.GraphicEq, null,
+                        tint = if (playing) MColors.purple else Color(0xFF3A3A3C), modifier = Modifier.size(24.dp))
+                }
+                // 추천 답변
+                Row(
+                    Modifier.clickable(enabled = !isLast && !m.selecting) { m.toggleExpanded(msg) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Chat, null, tint = MColors.secondaryText, modifier = Modifier.size(14.dp))
+                    Text(if (msg.replies.isEmpty()) "  추천 답변" else "  추천 답변 ${msg.replies.size}개",
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MColors.secondaryText)
+                    if (!isLast) Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ChevronRight, null,
+                        tint = MColors.secondaryText, modifier = Modifier.size(16.dp))
+                }
+                if (open) {
+                    when {
+                        msg.replyNote == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Text("  대답할 말을 만드는 중…", fontSize = 12.sp, color = MColors.secondaryText)
+                        }
+                        msg.replies.isNotEmpty() -> msg.replies.forEachIndexed { i, r -> ReplyRow(r, i + 1, msg.replyLangId) }
+                        msg.replyNote.isNotEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(msg.replyNote, fontSize = 12.sp, color = MColors.secondaryText, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { m.regenerate(msg) }) { Icon(Icons.Filled.Refresh, "다시", tint = MColors.purple) }
+                        }
+                    }
+                }
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                DropdownMenuItem(text = { Text("원문 복사") }, onClick = { menu = false; cm.setPrimaryClip(ClipData.newPlainText("Morago", msg.original)) })
+                DropdownMenuItem(text = { Text("번역 복사") }, onClick = { menu = false; cm.setPrimaryClip(ClipData.newPlainText("Morago", msg.translated)) })
+                DropdownMenuItem(text = { Text("추천 답변 다시 만들기") }, onClick = { menu = false; m.regenerate(msg) })
+                DropdownMenuItem(text = { Text("삭제", color = Color.Red) }, onClick = { menu = false; m.delete(msg.id) })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ReplyRow(r: SmartReply, number: Int, langId: String) {
+    val m = SmartTalkModel
+    val speaking = Speaker.speakingId == "r-${r.text}"
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White)
+            .combinedClickable(
+                onClick = { if (!m.selecting) m.speakReply(r, langId) },
+                onLongClick = { if (!m.selecting) m.speakReply(r, langId, slow = true) },
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text("$number.", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MColors.purple)
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(r.text, fontSize = 18.sp)
+            if (r.meaning.isNotBlank()) Text(r.meaning, fontSize = 15.sp, color = MColors.secondaryText)
+            if (r.reading.isNotBlank()) Text(r.reading, fontSize = 15.sp, color = MColors.purple.copy(alpha = 0.85f))
+        }
+        Box(
+            Modifier.size(34.dp).clip(CircleShape).background(MColors.purple.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = if (speaking) MColors.purple else Color(0xFF555555), modifier = Modifier.size(18.dp))
+        }
+    }
+}

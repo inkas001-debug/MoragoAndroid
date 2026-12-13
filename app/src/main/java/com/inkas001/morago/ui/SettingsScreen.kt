@@ -149,6 +149,8 @@ private fun AiSection() {
             limitLabel(s.aiDailyLimit),
             limits.map { limitLabel(it) },
         ) { i -> s.updateAiDailyLimit(limits[i]) }
+        Text("오늘 사용: %,d자 · 전체: %,d자".format(com.inkas001.morago.core.AIUsage.todayChars(), com.inkas001.morago.core.AIUsage.totalChars()),
+            fontSize = 12.sp, color = MColors.secondaryText, modifier = Modifier.padding(bottom = 6.dp))
     }
 }
 

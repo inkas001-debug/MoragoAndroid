@@ -1,0 +1,279 @@
+package com.inkas001.morago.ui
+
+import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.inkas001.morago.core.*
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+// MARK: - 대화 번역 로직
+
+data class ConvMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val mine: Boolean,
+    val original: String,
+    val translated: String,
+    val fromId: String,
+    val toId: String,
+)
+
+object ConversationModel {
+    val messages = mutableStateListOf<ConvMessage>()
+    var listeningSide by mutableStateOf<Boolean?>(null); private set   // true: 내 언어, false: 상대 언어
+    var partial by mutableStateOf("")
+    var level by mutableFloatStateOf(0f)
+    var errorMessage by mutableStateOf<String?>(null)
+    var selecting by mutableStateOf(false)
+    val selected = mutableStateListOf<String>()
+    var speakingId by mutableStateOf<String?>(null)
+
+    private var listener: SpeechListener? = null
+    private var file: File? = null
+    private var heard = ""
+
+    fun load(context: Context) {
+        if (file != null) return
+        file = File(context.filesDir, "conversation.json")
+        try {
+            val arr = JSONArray(file!!.readText())
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                messages.add(ConvMessage(o.getString("id"), o.getBoolean("mine"), o.getString("original"),
+                    o.getString("translated"), o.getString("fromId"), o.getString("toId")))
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun save() {
+        val arr = JSONArray()
+        messages.forEach {
+            arr.put(JSONObject().put("id", it.id).put("mine", it.mine).put("original", it.original)
+                .put("translated", it.translated).put("fromId", it.fromId).put("toId", it.toId))
+        }
+        try { file?.writeText(arr.toString()) } catch (_: Exception) {}
+    }
+
+    fun toggle(context: Context, mine: Boolean) {
+        if (listeningSide != null) { finish(); return }
+        val from = if (mine) Lang.find(AppSettings.convMyLangId) else Lang.find(AppSettings.convTheirLangId)
+        val to = if (mine) Lang.find(AppSettings.convTheirLangId) else Lang.find(AppSettings.convMyLangId)
+        PackManager.ensure(from, to) { start(context, mine, from, to) }
+    }
+
+    private fun start(context: Context, mine: Boolean, from: Lang, to: Lang) {
+        Speaker.stop(); speakingId = null
+        errorMessage = null
+        val l = listener ?: SpeechListener(context.applicationContext).also { listener = it }
+        heard = ""; partial = ""
+        l.onPartial = { partial = it }
+        l.onFinal = { heard = it; partial = it }
+        l.onRms = { level = ((it + 2f) / 12f).coerceIn(0f, 1f) }
+        l.onError = { errorMessage = it }
+        l.onEnd = {
+            val text = heard.ifBlank { partial }.trim()
+            listeningSide = null; partial = ""; level = 0f
+            if (text.isNotEmpty()) add(text, mine, from, to)
+        }
+        listeningSide = mine
+        l.start(from, continuous = false)
+    }
+
+    fun finish() { listener?.finishNow() }
+
+    fun cancel() {
+        listener?.stop()
+        listeningSide = null; partial = ""; level = 0f
+    }
+
+    private fun add(text: String, mine: Boolean, from: Lang, to: Lang) {
+        val msg = ConvMessage(mine = mine, original = text, translated = "번역 중…", fromId = from.id, toId = to.id)
+        messages.add(msg); save()
+        val context = messages.takeLast(4).dropLast(1).map { it.original }
+        appScope.launch {
+            val t = TranslationService.translate(text, from, to, 6000, context)
+            update(msg.id) { it.copy(translated = t ?: "⚠️ 번역하지 못했습니다") }
+            if (t != null) messages.firstOrNull { it.id == msg.id }?.let { speak(it) }
+        }
+    }
+
+    fun speak(m: ConvMessage) {
+        if (m.translated.startsWith("⚠️") || m.translated == "번역 중…") return
+        if (speakingId == m.id) { Speaker.stop(); speakingId = null; return }
+        speakingId = m.id
+        Speaker.speak(m.translated, Lang.find(m.toId), id = m.id)
+    }
+
+    private fun update(id: String, change: (ConvMessage) -> ConvMessage) {
+        val i = messages.indexOfFirst { it.id == id }
+        if (i >= 0) { messages[i] = change(messages[i]); save() }
+    }
+
+    fun deleteSelected() {
+        messages.removeAll { it.id in selected }
+        selected.clear(); save()
+        if (messages.isEmpty()) selecting = false
+    }
+}
+
+// MARK: - 대화 번역 화면
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ConversationScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val m = ConversationModel
+    val withMic = rememberWithMic { m.errorMessage = "마이크 권한을 허용해 주세요." }
+    LaunchedEffect(Unit) { m.load(context) }
+    DisposableEffect(Unit) { onDispose { m.cancel(); Speaker.stop(); m.selecting = false; m.selected.clear() } }
+    val listState = rememberLazyListState()
+    LaunchedEffect(m.messages.size) { if (m.messages.isNotEmpty()) listState.animateScrollToItem(m.messages.size - 1) }
+
+    Column(Modifier.fillMaxSize().background(MColors.page)) {
+        TopBar("대화 번역", onBack = { m.cancel(); onBack() }) {
+            AIChip()
+            IconButton(onClick = { if (m.selecting) { m.selecting = false; m.selected.clear() } else { Speaker.stop(); m.selecting = true } },
+                enabled = m.messages.isNotEmpty() || m.selecting) { Icon(Icons.Filled.EditNote, "편집") }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            LangChip(AppSettings.convTheirLangId, { AppSettings.updateConvTheirLang(it) }, Modifier.weight(1f), enabled = m.listeningSide == null)
+            IconButton(onClick = {
+                val t = AppSettings.convTheirLangId
+                AppSettings.updateConvTheirLang(AppSettings.convMyLangId); AppSettings.updateConvMyLang(t)
+            }, enabled = m.listeningSide == null) { Icon(Icons.Filled.SwapHoriz, "바꾸기", tint = MColors.purple) }
+            LangChip(AppSettings.convMyLangId, { AppSettings.updateConvMyLang(it) }, Modifier.weight(1f), enabled = m.listeningSide == null)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            if (m.messages.isEmpty() && m.listeningSide == null) {
+                Text("아래 버튼을 누르고 말하세요.\n번역해서 소리 내어 읽어 드립니다.", color = MColors.secondaryText, fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 80.dp))
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(m.messages, key = { it.id }) { msg ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (m.selecting) {
+                            Icon(if (msg.id in m.selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                                tint = if (msg.id in m.selected) MColors.purple else MColors.secondaryText,
+                                modifier = Modifier.padding(end = 8.dp).clickable {
+                                    if (msg.id in m.selected) m.selected.remove(msg.id) else m.selected.add(msg.id)
+                                })
+                        }
+                        if (msg.mine) Spacer(Modifier.weight(0.12f))
+                        Column(
+                            Modifier.weight(0.88f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (msg.mine) MColors.bubble else Color.White)
+                                .combinedClickable(onClick = {
+                                    if (m.selecting) { if (msg.id in m.selected) m.selected.remove(msg.id) else m.selected.add(msg.id) }
+                                    else m.speak(msg)
+                                })
+                                .padding(12.dp),
+                        ) {
+                            Text(msg.original, fontSize = 15.sp)
+                            HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MColors.page)
+                            Text(msg.translated, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                                color = if (msg.translated.startsWith("⚠️")) Color.Red else Color(0xFF1C1C1E))
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                                Icon(if (m.speakingId == msg.id && Speaker.speakingId == msg.id) Icons.Filled.StopCircle else Icons.Filled.GraphicEq,
+                                    null, tint = MColors.purple, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        if (!msg.mine) Spacer(Modifier.weight(0.12f))
+                    }
+                }
+            }
+        }
+        when {
+            m.listeningSide != null -> ListeningPanel(
+                lang = if (m.listeningSide == true) Lang.find(AppSettings.convMyLangId) else Lang.find(AppSettings.convTheirLangId),
+                partial = m.partial, level = m.level, onTap = { m.finish() })
+            m.selecting -> DeleteBar(
+                allSelected = m.selected.size == m.messages.size && m.messages.isNotEmpty(),
+                hasSelection = m.selected.isNotEmpty(),
+                onExit = { m.selecting = false; m.selected.clear() },
+                onAll = { if (m.selected.size == m.messages.size) m.selected.clear() else { m.selected.clear(); m.selected.addAll(m.messages.map { it.id }) } },
+                onDelete = { m.deleteSelected() })
+            else -> Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                m.errorMessage?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
+                Row(Modifier.widthIn(max = 600.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    MicButton(Lang.find(AppSettings.convTheirLangId).name, Color.White, Color(0xFF1C1C1E), Modifier.weight(1f)) {
+                        withMic { m.toggle(context, mine = false) }
+                    }
+                    MicButton(Lang.find(AppSettings.convMyLangId).name, MColors.purple, Color.White, Modifier.weight(1f)) {
+                        withMic { m.toggle(context, mine = true) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MicButton(label: String, bg: Color, fg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(56.dp).clip(RoundedCornerShape(28.dp)).background(bg).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Filled.Mic, null, tint = fg)
+        Text("  $label", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+fun ListeningPanel(lang: Lang, partial: String, level: Float, onTap: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(Color(0xFFEFEFF4)).clickable(onClick = onTap).navigationBarsPadding().padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("말하세요: ${lang.name}", fontSize = 15.sp)
+        if (partial.isNotBlank()) Text(partial, fontSize = 14.sp, color = MColors.secondaryText, maxLines = 2,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        VoiceWaves(level, Modifier.fillMaxWidth().height(50.dp).padding(horizontal = 30.dp))
+        Text("말하기 중지 클릭", fontSize = 12.sp, color = MColors.secondaryText)
+    }
+}
+
+@Composable
+fun DeleteBar(allSelected: Boolean, hasSelection: Boolean, onExit: () -> Unit, onAll: () -> Unit, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.Undo, null); Text(" 나가기", color = MColors.secondaryText) }
+        TextButton(onClick = onAll) {
+            Icon(if (allSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                tint = if (allSelected) MColors.purple else MColors.secondaryText)
+            Text(" 전체 선택", color = Color(0xFF1C1C1E))
+        }
+        TextButton(onClick = onDelete, enabled = hasSelection) {
+            Icon(Icons.Filled.Delete, null, tint = if (hasSelection) Color.Red else MColors.secondaryText)
+            Text(" 삭제", color = if (hasSelection) Color.Red else MColors.secondaryText)
+        }
+    }
+}

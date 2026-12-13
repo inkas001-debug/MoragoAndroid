@@ -65,6 +65,7 @@ object AppSettings {
         pauseWhileSpeaking = prefs.getBoolean("pauseWhileSpeaking", false)
         smartSplit = prefs.getBoolean("smartSplit", false)
         chatApp = enumValue(prefs.getString("chatApp", null), ChatApp.GEMINI)
+        loadMore()
     }
 
     private inline fun <reified T : Enum<T>> enumValue(name: String?, fallback: T): T =
@@ -96,6 +97,34 @@ object AppSettings {
         keyVersion++
     }
     fun hasKey(e: Engine) = apiKey(e).isNotBlank()
+
+    // 숫자 저장 (사용량 등)
+    fun prefsInt(key: String): Int = prefs.getInt(key, 0)
+    fun prefsAdd(key: String, add: Int) { prefs.edit().putInt(key, prefs.getInt(key, 0) + add).apply() }
+
+    // Smart Talk / 대화 번역 언어
+    var convTheirLangId by mutableStateOf("ja"); private set
+    var convMyLangId by mutableStateOf("ko"); private set
+    var smartTheirLangId by mutableStateOf("ja"); private set
+    var smartMyLangId by mutableStateOf("ko"); private set
+    var photoSourceLangId by mutableStateOf("auto"); private set
+    var photoTargetLangId by mutableStateOf("ko"); private set
+
+    fun loadMore() {
+        convTheirLangId = prefs.getString("convTheirLang", "ja") ?: "ja"
+        convMyLangId = prefs.getString("convMyLang", "ko") ?: "ko"
+        smartTheirLangId = prefs.getString("smartTheirLang", "ja") ?: "ja"
+        smartMyLangId = prefs.getString("smartMyLang", "ko") ?: "ko"
+        photoSourceLangId = prefs.getString("photoSourceLang", "auto") ?: "auto"
+        photoTargetLangId = prefs.getString("photoTargetLang", "ko") ?: "ko"
+    }
+
+    fun updateConvTheirLang(id: String) { convTheirLangId = id; prefs.edit().putString("convTheirLang", id).apply() }
+    fun updateConvMyLang(id: String) { convMyLangId = id; prefs.edit().putString("convMyLang", id).apply() }
+    fun updateSmartTheirLang(id: String) { smartTheirLangId = id; prefs.edit().putString("smartTheirLang", id).apply() }
+    fun updateSmartMyLang(id: String) { smartMyLangId = id; prefs.edit().putString("smartMyLang", id).apply() }
+    fun updatePhotoSourceLang(id: String) { photoSourceLangId = id; prefs.edit().putString("photoSourceLang", id).apply() }
+    fun updatePhotoTargetLang(id: String) { photoTargetLangId = id; prefs.edit().putString("photoTargetLang", id).apply() }
 
     /** 키가 바뀌면 화면을 다시 그리기 위한 값 */
     var keyVersion by mutableIntStateOf(0); private set
