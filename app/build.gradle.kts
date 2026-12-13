@@ -16,6 +16,8 @@ android {
         targetSdk = 35
         versionCode = buildNumber
         versionName = "1.0.$buildNumber"
+        // 태블릿·폰용 ARM 만 (에뮬레이터용 x86 제외 → 파일 크기 줄이기)
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // 직접 설치(사이드로드)용 고정 서명: 새 버전을 지우지 않고 덮어 설치할 수 있게
