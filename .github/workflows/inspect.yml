@@ -19,6 +19,6 @@ jobs:
         run: |
           mkdir -p /tmp/x && cd /tmp/x
           for f in $(find ~/.gradle/caches -name "*.aar" | grep -E "genai|vosk"); do echo "== $f"; mkdir -p d && unzip -o -q "$f" classes.jar -d d && mkdir -p c && unzip -o -q d/classes.jar -d c; done
-          find c -name "*.class" | grep -E "speechrecognition|genai/common|vosk" | grep -v '\$' | sed 's|^c/||; s|\.class$||; s|/|.|g' > list.txt
+          find c -name "*.class" | grep -E "speechrecognition/(SpeechRecognizerResponse|SpeechRecognizerOptions|SpeechRecognizerRequest|RecognitionOptions)|genai/common/(DownloadStatus|FeatureStatus|audio/AudioSource|GenAiException)" | sed 's|^c/||; s|\.class$||; s|/|.|g' > list.txt
           wc -l list.txt
-          for cls in $(cat list.txt); do javap -public -cp c $cls 2>/dev/null; done | head -600
+          for cls in $(cat list.txt); do javap -public -cp c $cls 2>/dev/null; done | grep -v 'zz[a-z]*(' | head -400
