@@ -54,6 +54,17 @@ object InterpreterModel {
     var isRunning by mutableStateOf(false); private set
     var errorMessage by mutableStateOf<String?>(null)
     var speakOut by mutableStateOf(true)
+    var engineLabel by mutableStateOf("")
+
+    private fun headsetConnected(context: Context): Boolean {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val types = setOf(
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET, android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            android.media.AudioDeviceInfo.TYPE_USB_HEADSET, 26 /* BLE_HEADSET */,
+        )
+        return am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { it.type in types }
+    }
 
     private var listener: SpeechListener? = null
     private var partialJob: Job? = null
@@ -73,11 +84,14 @@ object InterpreterModel {
         l.onFinal = { final(it) }
         l.onError = { msg -> errorMessage = msg; stop() }
         l.onEnd = { if (isRunning && !l.running) stop() }
+        // 이어폰이 없으면(폰 스피커) 번역 음성이 다시 마이크로 들어가므로 읽는 동안 자동으로 듣기 멈춤
+        val pause = AppSettings.pauseWhileSpeaking || !headsetConnected(context)
         Speaker.onSpeakingChanged = { speaking ->
-            if (AppSettings.pauseWhileSpeaking && isRunning) { if (speaking) l.pause() else l.resume() }
+            if (pause && isRunning) { if (speaking) l.pause() else l.resume() }
         }
         l.start(their, continuous = true)
         isRunning = true
+        engineLabel = l.engineLabel + if (pause) " · 읽는 동안 듣기 멈춤" else ""
     }
 
     fun stop() {
@@ -242,6 +256,8 @@ fun InterpreterScreen(onBack: () -> Unit) {
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 m.errorMessage?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+                if (m.isRunning && m.engineLabel.isNotEmpty()) Text(m.engineLabel, color = MColors.secondaryText, fontSize = 11.sp,
+                    modifier = Modifier.padding(bottom = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                     CircleIcon(
                         if (m.speakOut) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, 38,

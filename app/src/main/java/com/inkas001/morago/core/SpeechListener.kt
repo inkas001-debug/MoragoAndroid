@@ -1,7 +1,10 @@
 package com.inkas001.morago.core
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.speech.RecognitionService
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -30,6 +33,13 @@ class SpeechListener(private val context: Context) {
     private var paused = false
     private var muted = false
     private var errorStreak = 0
+
+    /** 연속 통역: 안드로이드 13+ 의 기기 안 인식기로 끊김 없이 듣기 (안 되면 Google 인식기) */
+    private var onDeviceOk = true
+    private var usingOnDevice = false
+    private var segmented = false
+    /** 화면에 보여 줄 지금 쓰는 인식기 */
+    var engineLabel = ""; private set
 
     val available: Boolean get() = SpeechRecognizer.isRecognitionAvailable(context)
 
@@ -74,7 +84,34 @@ class SpeechListener(private val context: Context) {
 
     private fun create() {
         try { recognizer?.destroy() } catch (_: Exception) {}
-        recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply { setRecognitionListener(listener) }
+        usingOnDevice = false
+        val r: SpeechRecognizer = if (continuous && onDeviceOk && Build.VERSION.SDK_INT >= 33 &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            usingOnDevice = true
+            engineLabel = "기기 안 연속 인식"
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        } else {
+            // 삼성 기본 인식기보다 Google 인식기를 우선 사용 (부분 결과·언어 지정이 더 정확)
+            val google = googleService()
+            engineLabel = if (google != null) "Google 인식" else "기본 인식"
+            if (google != null) SpeechRecognizer.createSpeechRecognizer(context, google)
+            else SpeechRecognizer.createSpeechRecognizer(context)
+        }
+        r.setRecognitionListener(listener)
+        recognizer = r
+    }
+
+    private fun googleService(): ComponentName? {
+        val services = try {
+            context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+        } catch (e: Exception) { emptyList() }
+        val preferred = listOf("com.google.android.googlequicksearchbox", "com.google.android.tts", "com.google.android.as")
+        for (pkg in preferred) {
+            services.firstOrNull { it.serviceInfo.packageName == pkg }?.let {
+                return ComponentName(it.serviceInfo.packageName, it.serviceInfo.name)
+            }
+        }
+        return null
     }
 
     private fun listen() {
@@ -88,6 +125,12 @@ class SpeechListener(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (continuous) 900L else 1500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (continuous) 700L else 1200L)
+            // 안드로이드 13+: 한 번 시작하면 문장마다 결과를 주면서 계속 듣기 (다시 시작할 때 생기는 끊김 없음)
+            segmented = continuous && usingOnDevice && Build.VERSION.SDK_INT >= 33
+            if (segmented) {
+                putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 30L * 60 * 1000)
+            }
         }
         try {
             recognizer?.startListening(intent)
@@ -118,6 +161,15 @@ class SpeechListener(private val context: Context) {
             val t = first(partialResults)
             if (t.isNotEmpty()) onPartial(t)
         }
+        // 연속 세션: 문장 하나가 끝날 때마다
+        override fun onSegmentResults(segmentResults: Bundle) {
+            errorStreak = 0
+            val t = first(segmentResults)
+            if (t.isNotEmpty()) onFinal(t)
+        }
+        override fun onEndOfSegmentedSession() {
+            if (continuous) restartSoon(50) else { running = false; onEnd() }
+        }
         override fun onResults(results: Bundle?) {
             errorStreak = 0
             val t = first(results)
@@ -126,6 +178,20 @@ class SpeechListener(private val context: Context) {
         }
         override fun onError(error: Int) {
             if (!running) return
+            // 기기 안 인식기가 이 언어를 아직 못 쓰면: 언어 모델 내려받기를 요청하고 Google 인식기로 계속
+            if (usingOnDevice && error in listOf(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
+                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, 14 /* ERROR_CANNOT_CHECK_SUPPORT */,
+                    SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_RECOGNIZER_BUSY)) {
+                onDeviceOk = false
+                if (Build.VERSION.SDK_INT >= 33) {
+                    try {
+                        recognizer?.triggerModelDownload(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang.locale))
+                    } catch (_: Exception) {}
+                }
+                restartSoon(200, recreate = true)
+                return
+            }
             when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     running = false
