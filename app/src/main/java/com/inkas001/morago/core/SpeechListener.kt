@@ -38,6 +38,26 @@ class SpeechListener(private val context: Context) {
     private var onDeviceOk = true
     private var usingOnDevice = false
     private var segmented = false
+    // 멈춤 감시: 인식기가 아무 신호 없이 멈추면 다시 시작
+    private var lastEvent = 0L
+    private var pausedAt = 0L
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!running) return
+            val now = System.currentTimeMillis()
+            if (paused) {
+                // 읽기 끝 신호를 놓쳤을 때 대비: 25초 넘게 멈춰 있으면 다시 듣기
+                if (now - pausedAt > 25_000) resume()
+            } else if (now - lastEvent > 6_000) {
+                lastEvent = now
+                create()
+                listen()
+            }
+            main.postDelayed(this, 2_000)
+        }
+    }
+    private fun alive() { lastEvent = System.currentTimeMillis() }
+
     /** 화면에 보여 줄 지금 쓰는 인식기 */
     var engineLabel = ""; private set
 
@@ -53,6 +73,8 @@ class SpeechListener(private val context: Context) {
         if (continuous) muteBeeps(true)
         create()
         listen()
+        alive()
+        if (continuous) main.postDelayed(watchdog, 2_000)
     }
 
     fun stop() {
@@ -73,12 +95,14 @@ class SpeechListener(private val context: Context) {
     fun pause() {
         if (!running || paused) return
         paused = true
+        pausedAt = System.currentTimeMillis()
         try { recognizer?.cancel() } catch (_: Exception) {}
     }
 
     fun resume() {
         if (!running || !paused) return
         paused = false
+        alive()
         main.postDelayed({ if (running && !paused) listen() }, 250)
     }
 
@@ -116,6 +140,7 @@ class SpeechListener(private val context: Context) {
 
     private fun listen() {
         if (!running || paused) return
+        alive()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang.locale)
@@ -152,12 +177,14 @@ class SpeechListener(private val context: Context) {
         b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim() ?: ""
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {}
-        override fun onBeginningOfSpeech() {}
-        override fun onRmsChanged(rmsdB: Float) { onRms(rmsdB) }
+        override fun onReadyForSpeech(params: Bundle?) { alive() }
+        override fun onBeginningOfSpeech() { alive() }
+        override fun onRmsChanged(rmsdB: Float) { alive(); onRms(rmsdB) }
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onPartialResults(partialResults: Bundle?) {
+            alive()
+            errorStreak = 0
             val t = first(partialResults)
             if (t.isNotEmpty()) onPartial(t)
         }
@@ -178,6 +205,7 @@ class SpeechListener(private val context: Context) {
         }
         override fun onError(error: Int) {
             if (!running) return
+            alive()
             // 기기 안 인식기가 이 언어를 아직 못 쓰면: 언어 모델 내려받기를 요청하고 Google 인식기로 계속
             if (usingOnDevice && error in listOf(SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                     SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, 14 /* ERROR_CANNOT_CHECK_SUPPORT */,
@@ -201,13 +229,14 @@ class SpeechListener(private val context: Context) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
                     if (continuous) restartSoon(50) else { running = false; onEnd() }
                 }
-                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> {
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER,
+                11 /* ERROR_SERVER_DISCONNECTED */ -> {
                     errorStreak++
-                    if (errorStreak > 3) {
+                    if (errorStreak > 4) {
                         running = false
-                        onError("음성인식 서버에 연결하지 못했습니다. 인터넷을 확인하세요.")
+                        onError("인터넷 없이 듣지 못했습니다. Google 앱 → 설정 → 음성 → 오프라인 음성 인식에서 ${lang.name}를 내려받으세요.")
                         onEnd()
-                    } else restartSoon(600, recreate = true)
+                    } else restartSoon(800L * errorStreak, recreate = true)
                 }
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                     running = false
@@ -215,12 +244,10 @@ class SpeechListener(private val context: Context) {
                     onEnd()
                 }
                 else -> {
+                    // 연속 통역에서는 포기하지 않고 조금씩 늦춰 가며 다시 시작 (삼성 기기의 '바쁨' 오류 대비)
                     errorStreak++
-                    if (errorStreak > 6) {
-                        running = false
-                        onError("음성인식이 계속 실패합니다. 잠시 뒤 다시 시도하세요.")
-                        onEnd()
-                    } else if (continuous) restartSoon(300, recreate = true) else { running = false; onEnd() }
+                    if (!continuous) { running = false; onEnd() }
+                    else restartSoon(minOf(300L * errorStreak, 2_000L), recreate = true)
                 }
             }
         }
