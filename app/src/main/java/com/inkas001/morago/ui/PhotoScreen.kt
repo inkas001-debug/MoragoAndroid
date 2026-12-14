@@ -134,7 +134,7 @@ object PhotoModel {
         if (blocks.isEmpty()) { p.blocks = emptyList(); p.status = "글자를 찾지 못했습니다"; return }
         val src = sourceId()?.let { Lang.find(it) } ?: Lang.find("en")
         if (src.id == target.id) { p.blocks = blocks; p.status = "원문과 번역 언어가 같습니다"; return }
-        if (TranslationService.activeAIEngine == null && !MlTranslate.isReady(src, target)) {
+        if (TranslationService.translationEngine == null && !MlTranslate.isReady(src, target)) {
             p.blocks = blocks
             p.status = "${src.name} → ${target.name} 언어팩이 필요합니다"
             PackManager.ensure(src, target) { retranslateAll() }

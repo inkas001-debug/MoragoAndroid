@@ -131,7 +131,7 @@ object InterpreterModel {
         val context = lines.filter { it.final && it.id != id }.takeLast(3).map { it.original }
         appScope.launch {
             val ml = try { MlTranslate.translate(text, from, to) } catch (e: Exception) { null }
-            val engine = TranslationService.activeAIEngine
+            val engine = TranslationService.translationEngine
             if (engine != null) {
                 if (ml != null) update(id) { it.copy(translated = ml) }
                 val ai = async { TranslationService.within(12000) { TranslationService.aiTranslate(text, from, to, context, engine) } }

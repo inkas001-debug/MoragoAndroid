@@ -184,7 +184,7 @@ object PackManager {
 
     /** 준비됐으면 바로 action, 아니면 내려받기 안내 후 받은 다음 action */
     fun ensure(from: Lang, to: Lang, action: () -> Unit) {
-        if (from.id == to.id || TranslationService.activeAIEngine != null) { action(); return }
+        if (from.id == to.id || TranslationService.translationEngine != null) { action(); return }
         appScope.launch {
             if (MlTranslate.isReady(from, to)) action() else { after = action; ask = from to to }
         }

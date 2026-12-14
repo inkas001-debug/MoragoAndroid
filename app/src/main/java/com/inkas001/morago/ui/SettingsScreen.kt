@@ -113,6 +113,9 @@ private fun AiSection() {
             }
         }
         Divider()
+        ToggleRow("AI는 Smart Talk 추천 답변에만 사용", "켜면 동시통역·대화·사진 번역은 무료 구글 기기 번역만 씁니다. (무료 한도 절약)",
+            s.aiRepliesOnly) { s.updateAiRepliesOnly(it) }
+        Divider()
         PickerRow("AI 엔진", engine.title, Engine.entries.map { it.title }) { i -> s.updateRefineEngine(Engine.entries[i]) }
         Divider()
         Column(Modifier.padding(vertical = 8.dp)) {

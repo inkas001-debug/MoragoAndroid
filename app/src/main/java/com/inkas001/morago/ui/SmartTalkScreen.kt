@@ -44,8 +44,12 @@ data class SmartMessage(
     val myLangId: String,
     val replyLangId: String,
     val replies: List<SmartReply> = emptyList(),
-    /** null: 만드는 중 / "": 완료 / 그 밖: 안내 문구 */
-    val replyNote: String? = null,
+    /** 안내 문구 (없으면 "") */
+    val replyNote: String? = "",
+    /** "basic": 미리 만든 답변 / "ai": AI 답변 */
+    val replySource: String = "",
+    /** AI 답변을 기다리는 중 */
+    val aiPending: Boolean = false,
 )
 
 object SmartTalkModel {
@@ -74,10 +78,9 @@ object SmartTalkModel {
                     val r = ra.getJSONObject(it)
                     SmartReply(r.optString("text"), r.optString("meaning"), r.optString("reading"))
                 }
-                val note = if (o.has("replyNote")) o.getString("replyNote") else "추천 답변을 만들지 못했습니다."
                 messages.add(SmartMessage(o.getString("id"), o.getString("original"), o.getString("translated"),
                     o.getString("theirLangId"), o.getString("myLangId"), o.optString("replyLangId", o.getString("theirLangId")),
-                    replies, note))
+                    replies, o.optString("replyNote", ""), o.optString("replySource", "ai"), false))
             }
         } catch (_: Exception) {}
     }
@@ -89,6 +92,7 @@ object SmartTalkModel {
             m.replies.forEach { ra.put(JSONObject().put("text", it.text).put("meaning", it.meaning).put("reading", it.reading)) }
             val o = JSONObject().put("id", m.id).put("original", m.original).put("translated", m.translated)
                 .put("theirLangId", m.theirLangId).put("myLangId", m.myLangId).put("replyLangId", m.replyLangId).put("replies", ra)
+                .put("replySource", m.replySource)
             if (m.replyNote != null) o.put("replyNote", m.replyNote)
             arr.put(o)
         }
@@ -131,7 +135,7 @@ object SmartTalkModel {
     private fun add(text: String, their: Lang, my: Lang) {
         val msg = SmartMessage(original = text, translated = "번역 중…", theirLangId = their.id, myLangId = my.id,
             replyLangId = ReplySuggester.replyLanguage(their, my).id)
-        val context = messages.takeLast(3).map { it.original }
+        val context = messages.takeLast(2).map { it.original }
         messages.add(msg); save()
         appScope.launch {
             val t = TranslationService.translate(text, their, my, 6000, context)
@@ -141,18 +145,43 @@ object SmartTalkModel {
     }
 
     fun regenerate(m: SmartMessage) {
-        update(m.id) { it.copy(replies = emptyList(), replyNote = null) }
-        val context = messages.takeWhile { it.id != m.id }.takeLast(3).map { it.original }
+        val context = messages.takeWhile { it.id != m.id }.takeLast(2).map { it.original }
         makeReplies(m.id, m.original, context, Lang.find(m.theirLangId), Lang.find(m.myLangId))
     }
 
+    /**
+     * 1) 미리 만든 답변 4개를 바로 보여 주고 (오프라인)
+     * 2) AI 가 켜져 있으면 동시에 요청해서, 오면 내용에 맞는 답변으로 바꿈
+     */
     private fun makeReplies(id: String, text: String, context: List<String>, their: Lang, my: Lang) {
+        val replyLang = ReplySuggester.replyLanguage(their, my)
+        val meaningLang = if (replyLang.id == their.id) my else their
+        var basic = PhraseBank.replies(text, replyLang)
+        if (meaningLang.id != "ko") basic = basic.map { it.copy(meaning = "") }
+        val aiOn = TranslationService.activeAIEngine != null
+        update(id) {
+            it.copy(
+                replies = basic,
+                replySource = if (basic.isNotEmpty()) "basic" else "",
+                aiPending = aiOn,
+                replyNote = if (!aiOn && basic.isEmpty()) "추천 답변을 보려면 위쪽 ✨AI를 켜 주세요." else "",
+            )
+        }
+        // 뜻이 한국어가 아니면 기기 번역으로 채움
+        if (meaningLang.id != "ko" && basic.isNotEmpty()) appScope.launch {
+            val filled = basic.map { r -> r.copy(meaning = try { MlTranslate.translate(r.text, replyLang, meaningLang) } catch (e: Exception) { "" }) }
+            update(id) { if (it.replySource == "basic") it.copy(replies = filled) else it }
+        }
+        if (!aiOn) return
         appScope.launch {
             try {
                 val r = ReplySuggester.suggest(text, context, their, my)
-                update(id) { it.copy(replies = r, replyNote = "") }
+                update(id) { it.copy(replies = r, replySource = "ai", aiPending = false, replyNote = "") }
             } catch (e: Exception) {
-                update(id) { it.copy(replyNote = e.message ?: "추천 답변을 만들지 못했습니다.") }
+                update(id) {
+                    it.copy(aiPending = false,
+                        replyNote = if (it.replies.isEmpty()) (e.message ?: "추천 답변을 만들지 못했습니다.") else "AI 답변을 받지 못해 기본 답변을 보여 드립니다.")
+                }
             }
         }
     }
@@ -300,23 +329,29 @@ private fun SmartRow(msg: SmartMessage) {
                     Modifier.clickable(enabled = !isLast && !m.selecting) { m.toggleExpanded(msg) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Chat, null, tint = MColors.secondaryText, modifier = Modifier.size(14.dp))
-                    Text(if (msg.replies.isEmpty()) "  추천 답변" else "  추천 답변 ${msg.replies.size}개",
-                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MColors.secondaryText)
+                    Icon(if (msg.replySource == "ai") Icons.Filled.AutoAwesome else Icons.AutoMirrored.Filled.Chat, null,
+                        tint = if (msg.replySource == "ai") MColors.purple else MColors.secondaryText, modifier = Modifier.size(14.dp))
+                    val label = when (msg.replySource) {
+                        "ai" -> "  AI 답변 ${msg.replies.size}개"
+                        "basic" -> "  기본 답변"
+                        else -> "  추천 답변"
+                    }
+                    Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        color = if (msg.replySource == "ai") MColors.purple else MColors.secondaryText)
+                    if (msg.aiPending) {
+                        Spacer(Modifier.width(8.dp))
+                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                        Text("  AI 답변 만드는 중", fontSize = 11.sp, color = MColors.secondaryText)
+                    }
                     if (!isLast) Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ChevronRight, null,
                         tint = MColors.secondaryText, modifier = Modifier.size(16.dp))
                 }
                 if (open) {
-                    when {
-                        msg.replyNote == null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Text("  대답할 말을 만드는 중…", fontSize = 12.sp, color = MColors.secondaryText)
-                        }
-                        msg.replies.isNotEmpty() -> msg.replies.forEachIndexed { i, r -> ReplyRow(r, i + 1, msg.replyLangId) }
-                        msg.replyNote.isNotEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(msg.replyNote, fontSize = 12.sp, color = MColors.secondaryText, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { m.regenerate(msg) }) { Icon(Icons.Filled.Refresh, "다시", tint = MColors.purple) }
-                        }
+                    msg.replies.forEachIndexed { i, r -> ReplyRow(r, i + 1, msg.replyLangId) }
+                    val note = msg.replyNote ?: ""
+                    if (note.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(note, fontSize = 12.sp, color = MColors.secondaryText, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { m.regenerate(msg) }) { Icon(Icons.Filled.Refresh, "다시", tint = MColors.purple) }
                     }
                 }
             }

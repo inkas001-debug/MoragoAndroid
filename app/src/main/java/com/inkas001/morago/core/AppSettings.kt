@@ -38,6 +38,8 @@ object AppSettings {
     var aiRefine by mutableStateOf(false); private set
     var refineEngine by mutableStateOf(Engine.GEMINI); private set
     var aiDailyLimit by mutableIntStateOf(0); private set
+    /** AI 는 Smart Talk 추천 답변에만 사용 (번역은 무료 기기 번역) */
+    var aiRepliesOnly by mutableStateOf(false); private set
     // 음성
     var speechRate by mutableFloatStateOf(1.0f); private set
     var speechPitch by mutableFloatStateOf(1.0f); private set
@@ -58,6 +60,7 @@ object AppSettings {
         aiRefine = prefs.getBoolean("aiRefine", false)
         refineEngine = enumValue(prefs.getString("refineEngine", null), Engine.GEMINI)
         aiDailyLimit = prefs.getInt("aiDailyLimit", 0)
+        aiRepliesOnly = prefs.getBoolean("aiRepliesOnly", false)
         speechRate = prefs.getFloat("speechRate", 1.0f)
         speechPitch = prefs.getFloat("speechPitch", 1.0f)
         voiceLangId = prefs.getString("voiceLang", "ko") ?: "ko"
@@ -75,6 +78,7 @@ object AppSettings {
     fun updateMyLang(id: String) { myLangId = id; prefs.edit().putString("myLang", id).apply() }
     fun updateAiRefine(on: Boolean) { aiRefine = on; prefs.edit().putBoolean("aiRefine", on).apply() }
     fun updateRefineEngine(e: Engine) { refineEngine = e; prefs.edit().putString("refineEngine", e.name).apply() }
+    fun updateAiRepliesOnly(on: Boolean) { aiRepliesOnly = on; prefs.edit().putBoolean("aiRepliesOnly", on).apply() }
     fun updateAiDailyLimit(v: Int) { aiDailyLimit = v; prefs.edit().putInt("aiDailyLimit", v).apply() }
     fun updateSpeechRate(v: Float) { speechRate = v; prefs.edit().putFloat("speechRate", v).apply() }
     fun updateSpeechPitch(v: Float) { speechPitch = v; prefs.edit().putFloat("speechPitch", v).apply() }

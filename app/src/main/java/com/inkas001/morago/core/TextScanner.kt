@@ -84,7 +84,7 @@ object TextScanner {
     /** 여러 덩어리를 한 번에 번역: AI 가 있으면 한 번의 호출로, 아니면 구글 기기 번역 */
     suspend fun translateAll(texts: List<String>, from: Lang, to: Lang, allowAI: Boolean): List<String?> {
         if (texts.isEmpty()) return emptyList()
-        val engine = if (allowAI) TranslationService.activeAIEngine else null
+        val engine = if (allowAI) TranslationService.translationEngine else null
         if (engine != null) {
             val system = "Translate each item of the JSON array from ${from.englishName} to ${to.englishName}. " +
                 "These are texts from a photo (menu, sign, document). Return ONLY a JSON array of strings with the same number of items, in the same order."

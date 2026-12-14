@@ -16,15 +16,17 @@ object ReplySuggester {
         val my = if (their.id == heardLang.id) rightLang else heardLang
         val engine = TranslationService.activeAIEngine
             ?: throw Failure("추천 답변은 AI가 필요합니다. 위쪽 ✨AI를 켜 주세요. (설정에서 API 키 저장)")
-        var system = """
-            You help a ${my.englishName} speaker reply in a face-to-face conversation held in ${their.englishName}.
-            The user's message is what was just said (in ${heardLang.englishName}). Suggest exactly 4 short, natural replies (one sentence each) that the user could say back in ${their.englishName}.
-            Make them different: 1) agree or empathize, 2) keep the conversation going with a question or comment, 3) a positive or cheerful reply, 4) a polite, natural short answer. Match the other person's politeness level.
-            Return ONLY a JSON array, no other text, in this form:
-            [{"text": "reply in ${their.englishName}", "meaning": "its meaning in ${my.englishName}", "reading": "how the reply sounds, written only in Korean Hangul letters (e.g. English 'I'm fine' -> '아임 파인')"}]
-        """.trimIndent()
+        // 일본어 발음은 앱이 직접 만들므로 AI 에는 답변과 뜻만 요청 (더 빠름)
+        val wantReading = their.id != "ja" && their.id != "ko"
+        val format = if (wantReading)
+            """[{"text": "reply in ${their.englishName}", "meaning": "meaning in ${my.englishName}", "reading": "how it sounds, written only in Korean Hangul letters"}]"""
+        else """[{"text": "reply in ${their.englishName}", "meaning": "meaning in ${my.englishName}"}]"""
+        var system = "You help a ${my.englishName} speaker reply in a face-to-face conversation in ${their.englishName}. " +
+            "The user's message is what the other person just said (in ${heardLang.englishName}). " +
+            "Give exactly 4 short, natural one-sentence replies in ${their.englishName}: agree or empathize, a follow-up question, " +
+            "a cheerful reply, and a polite short answer. Match the politeness level. Return ONLY a JSON array like: $format"
         if (context.isNotEmpty()) system += "\n\nEarlier lines of the conversation, for context only:\n" + context.joinToString("\n") { "- $it" }
-        val raw = TranslationService.within(20000) { AIClient.complete(engine, system, heard, maxTokens = 900) }
+        val raw = TranslationService.within(20000) { AIClient.complete(engine, system, heard, maxTokens = 500) }
             ?: throw Failure("AI 응답이 없습니다. 인터넷과 API 키를 확인하세요.")
         AIUsage.record(heard.length + 200)
         val start = raw.indexOf('['); val end = raw.lastIndexOf(']')

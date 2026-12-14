@@ -157,6 +157,10 @@ object TranslationService {
             return if (AppSettings.aiRefine && AppSettings.hasKey(e) && AIUsage.underLimit()) e else null
         }
 
+    /** 번역에 쓸 AI ('추천 답변에만 AI' 를 켜면 번역은 무료 기기 번역만) */
+    val translationEngine: Engine?
+        get() = if (AppSettings.aiRepliesOnly) null else activeAIEngine
+
     suspend fun aiTranslate(text: String, from: Lang, to: Lang, context: List<String> = emptyList(), engine: Engine): String {
         var system = "You are a professional simultaneous interpreter. Translate the user's text from " +
             "${from.englishName} to ${to.englishName}. Output only the translation, natural and spoken-style, " +
@@ -175,7 +179,7 @@ object TranslationService {
 
     /** AI(있으면 제한 시간) → 실패하면 구글 기기 번역 */
     suspend fun translate(text: String, from: Lang, to: Lang, aiTimeoutMs: Long = 6000, context: List<String> = emptyList()): String? {
-        activeAIEngine?.let { e ->
+        translationEngine?.let { e ->
             within(aiTimeoutMs) { aiTranslate(text, from, to, context, e) }?.let { if (it.isNotBlank()) return it }
         }
         return try { MlTranslate.translate(text, from, to) } catch (e: Exception) { null }
