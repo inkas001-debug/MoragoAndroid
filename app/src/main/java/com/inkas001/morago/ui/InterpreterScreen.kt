@@ -66,40 +66,74 @@ object InterpreterModel {
         return am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { it.type in types }
     }
 
-    private var listener: SpeechListener? = null
+    private var hearing: Hearing? = null
     private var partialJob: Job? = null
     private var lastPartialAt = 0L
+    var preparing by mutableStateOf(false); private set
+    private var startJob: Job? = null
 
     private val their get() = AppSettings.theirLang
     private val my get() = AppSettings.myLang
 
+    /** 설정에 따라 써 볼 엔진 순서 */
+    private fun candidates(context: Context): List<() -> Hearing> {
+        val app = context.applicationContext
+        return when (AppSettings.speechEngine) {
+            SpeechEngine.MLKIT -> listOf({ MlKitHearing() }, { GoogleHearing(app) })
+            SpeechEngine.VOSK -> listOf({ VoskHearing(app) }, { GoogleHearing(app) })
+            SpeechEngine.GOOGLE, SpeechEngine.SYSTEM -> listOf({ GoogleHearing(app) })
+            SpeechEngine.AUTO -> listOf({ MlKitHearing() }, { VoskHearing(app) }, { GoogleHearing(app) })
+        }
+    }
+
     fun start(context: Context) {
         errorMessage = null
-        val l = listener ?: SpeechListener(context.applicationContext).also { listener = it }
-        if (!l.available) {
-            errorMessage = "이 태블릿에서 음성인식을 쓸 수 없습니다. Google 앱(음성 입력)을 설치·업데이트하세요."
-            return
+        isRunning = true
+        preparing = true
+        engineLabel = "음성인식 준비 중…"
+        startJob?.cancel()
+        startJob = appScope.launch { startFrom(context, candidates(context), 0) }
+    }
+
+    /** index 번째 엔진부터 써 보고, 안 되면 다음 엔진으로 */
+    private suspend fun startFrom(context: Context, list: List<() -> Hearing>, index: Int) {
+        if (!isRunning) return
+        if (index >= list.size) {
+            preparing = false
+            errorMessage = "음성인식을 시작하지 못했습니다. 설정 → 오프라인 데이터에서 언어 데이터를 받거나 인터넷을 확인하세요."
+            stop(); return
         }
-        l.onPartial = { partial(it) }
-        l.onFinal = { final(it) }
-        l.onError = { msg -> errorMessage = msg; stop() }
-        l.onEnd = { if (isRunning && !l.running) stop() }
+        val h = list[index]()
+        val ok = try { h.prepare(their) } catch (e: Throwable) { false }
+        if (!isRunning) { h.stop(); return }
+        if (!ok) { h.stop(); startFrom(context, list, index + 1); return }
+        h.onPartial = { partial(it) }
+        h.onFinal = { final(it) }
+        h.onFail = { msg ->
+            // 이 엔진이 멈추면 다음 엔진으로 자동 전환
+            h.stop()
+            if (isRunning) appScope.launch { startFrom(context, list, index + 1) }
+        }
+        hearing = h
         // 이어폰이 없으면(폰 스피커) 번역 음성이 다시 마이크로 들어가므로 읽는 동안 자동으로 듣기 멈춤
         val pause = AppSettings.pauseWhileSpeaking || !headsetConnected(context)
         Speaker.onSpeakingChanged = { speaking ->
-            if (pause && isRunning) { if (speaking) l.pause() else l.resume() }
+            if (pause && isRunning) { if (speaking) hearing?.pause() else hearing?.resume() }
         }
-        l.start(their, continuous = true)
-        isRunning = true
-        engineLabel = l.engineLabel + if (pause) " · 읽는 동안 듣기 멈춤" else ""
+        h.start()
+        preparing = false
+        engineLabel = h.label + if (pause) " · 읽는 동안 듣기 멈춤" else ""
     }
 
     fun stop() {
-        listener?.stop()
+        startJob?.cancel()
+        hearing?.stop()
+        hearing = null
         Speaker.stop()
         Speaker.onSpeakingChanged = null
         partialJob?.cancel()
         isRunning = false
+        preparing = false
         // 끝나지 않은 줄 정리
         val i = lines.indexOfLast { !it.final }
         if (i >= 0) {

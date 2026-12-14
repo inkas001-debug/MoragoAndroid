@@ -57,6 +57,20 @@ object MlTranslate {
         } catch (e: Exception) { false }
     }
 
+    /** 언어 하나의 번역 언어팩만 받기 (처음 설정용) */
+    suspend fun downloadLanguage(l: Lang): Boolean {
+        val c = code(l) ?: return false
+        return try {
+            RemoteModelManager.getInstance().download(TranslateRemoteModel.Builder(c).build(), DownloadConditions.Builder().build()).await()
+            true
+        } catch (e: Exception) { false }
+    }
+
+    suspend fun isLanguageReady(l: Lang): Boolean {
+        val c = code(l) ?: return false
+        return try { RemoteModelManager.getInstance().isModelDownloaded(TranslateRemoteModel.Builder(c).build()).await() } catch (e: Exception) { false }
+    }
+
     suspend fun translate(text: String, from: Lang, to: Lang): String {
         if (from.id == to.id) return text
         val c = client(from, to) ?: throw IllegalStateException("지원하지 않는 언어입니다")
@@ -164,7 +178,8 @@ object TranslationService {
     suspend fun aiTranslate(text: String, from: Lang, to: Lang, context: List<String> = emptyList(), engine: Engine): String {
         var system = "You are a professional simultaneous interpreter. Translate the user's text from " +
             "${from.englishName} to ${to.englishName}. Output only the translation, natural and spoken-style, " +
-            "with no explanations, quotes or notes."
+            "with no explanations, quotes or notes. The text comes from speech recognition and may contain " +
+            "misheard words; use the context to infer what was really said and translate that."
         if (context.isNotEmpty()) {
             system += "\nEarlier sentences, for context only (do not translate them):\n" + context.joinToString("\n") { "- $it" }
         }

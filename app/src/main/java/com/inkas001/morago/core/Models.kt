@@ -62,9 +62,11 @@ enum class MicMode(val title: String) {
     BUILT_IN("태블릿 마이크"),
 }
 
-/** 음성인식 방식 */
+/** 동시통역 음성인식 방식 */
 enum class SpeechEngine(val title: String) {
-    GOOGLE("Google (추천)"),
-    ON_DEVICE("기기 안 연속 인식 (실험)"),
+    AUTO("자동 (추천)"),
+    MLKIT("구글 기기 안 인식 (ML Kit)"),
+    VOSK("Vosk 오프라인 인식"),
+    GOOGLE("Google 음성인식"),
     SYSTEM("폰 기본 인식기"),
 }

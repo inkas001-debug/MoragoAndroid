@@ -54,7 +54,7 @@ import com.inkas001.morago.core.MicMode
 import com.inkas001.morago.core.Speaker
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, openSetup: () -> Unit = {}) {
     val s = AppSettings
     Column(Modifier.fillMaxSize().background(MColors.page)) {
         TopBar(title = "설정", onBack = { Speaker.stop(); onBack() })
@@ -67,8 +67,19 @@ fun SettingsScreen(onBack: () -> Unit) {
                 item { AiSection() }
                 item { VoiceSection() }
                 item {
+                    Section("오프라인 데이터") {
+                        Row(Modifier.fillMaxWidth().clickable { openSetup() }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("언어 데이터 관리", fontSize = 15.sp)
+                                Text("번역 언어팩 · 기기 안 음성인식 · Vosk 내려받기", fontSize = 12.sp, color = MColors.secondaryText)
+                            }
+                            Icon(Icons.Filled.ArrowDropDown, null, tint = MColors.purple)
+                        }
+                    }
+                }
+                item {
                     Section("듣기") {
-                        PickerRow("음성인식", s.speechEngine.title, com.inkas001.morago.core.SpeechEngine.entries.map { it.title }) { i ->
+                        PickerRow("동시통역 음성인식", s.speechEngine.title, com.inkas001.morago.core.SpeechEngine.entries.map { it.title }) { i ->
                             s.updateSpeechEngine(com.inkas001.morago.core.SpeechEngine.entries[i])
                         }
                         Divider()

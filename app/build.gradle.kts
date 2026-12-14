@@ -68,6 +68,10 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     // 번역·언어 감지·글자 인식·문서 스캔 (구글 ML Kit, 기기 안)
     implementation("com.google.mlkit:translate:17.0.3")
+    // 동시통역 음성인식: ML Kit 기기 안 인식 + Vosk 오프라인 인식
+    implementation("com.google.mlkit:genai-speech-recognition:1.0.0-beta1")
+    implementation("com.alphacephei:vosk-android:0.3.47@aar")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
     implementation("com.google.mlkit:language-id:17.0.6")
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")

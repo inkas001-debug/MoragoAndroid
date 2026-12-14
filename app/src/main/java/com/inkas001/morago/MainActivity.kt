@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -37,9 +38,15 @@ class MainActivity : ComponentActivity() {
 fun MoragoApp() {
     val nav = rememberNavController()
     PackDialogs()
-    NavHost(navController = nav, startDestination = "home") {
+    val start = remember { if (AppSettings.setupDone) "home" else "setup" }
+    NavHost(navController = nav, startDestination = start) {
+        composable("setup") {
+            SetupScreen(onDone = {
+                if (!nav.popBackStack()) nav.navigate("home") { popUpTo("setup") { inclusive = true } }
+            })
+        }
         composable("home") { HomeScreen(open = { nav.navigate(it.path) }) }
-        composable(Route.SETTINGS.path) { SettingsScreen(onBack = { nav.popBackStack() }) }
+        composable(Route.SETTINGS.path) { SettingsScreen(onBack = { nav.popBackStack() }, openSetup = { nav.navigate("setup") }) }
         composable(Route.INTERPRETER.path) { InterpreterScreen(onBack = { nav.popBackStack() }) }
         composable(Route.CONVERSATION.path) { ConversationScreen(onBack = { nav.popBackStack() }) }
         composable(Route.SMART_TALK.path) { SmartTalkScreen(onBack = { nav.popBackStack() }) }

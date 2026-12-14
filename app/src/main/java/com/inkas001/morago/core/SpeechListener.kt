@@ -113,7 +113,7 @@ class SpeechListener(private val context: Context) {
         usingOnDevice = false
         val engine = AppSettings.speechEngine
         val r: SpeechRecognizer = when {
-            engine == SpeechEngine.ON_DEVICE && continuous && onDeviceOk && Build.VERSION.SDK_INT >= 33 &&
+            false && continuous && onDeviceOk && Build.VERSION.SDK_INT >= 33 &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(context) -> {
                 usingOnDevice = true
                 engineLabel = "기기 안 연속 인식"
