@@ -61,3 +61,10 @@ enum class MicMode(val title: String) {
     BLUETOOTH("블루투스 이어폰 마이크"),
     BUILT_IN("태블릿 마이크"),
 }
+
+/** 음성인식 방식 */
+enum class SpeechEngine(val title: String) {
+    GOOGLE("Google (추천)"),
+    ON_DEVICE("기기 안 연속 인식 (실험)"),
+    SYSTEM("폰 기본 인식기"),
+}

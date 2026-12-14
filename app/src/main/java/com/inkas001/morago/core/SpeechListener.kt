@@ -48,8 +48,10 @@ class SpeechListener(private val context: Context) {
             if (paused) {
                 // 읽기 끝 신호를 놓쳤을 때 대비: 25초 넘게 멈춰 있으면 다시 듣기
                 if (now - pausedAt > 25_000) resume()
-            } else if (now - lastEvent > 6_000) {
+            } else if (now - lastEvent > 8_000) {
                 lastEvent = now
+                // 기기 안 인식기가 아무 신호도 없으면 Google 인식기로 바꿈
+                if (usingOnDevice) onDeviceOk = false
                 create()
                 listen()
             }
@@ -109,20 +111,33 @@ class SpeechListener(private val context: Context) {
     private fun create() {
         try { recognizer?.destroy() } catch (_: Exception) {}
         usingOnDevice = false
-        val r: SpeechRecognizer = if (continuous && onDeviceOk && Build.VERSION.SDK_INT >= 33 &&
-            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
-            usingOnDevice = true
-            engineLabel = "기기 안 연속 인식"
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-        } else {
-            // 삼성 기본 인식기보다 Google 인식기를 우선 사용 (부분 결과·언어 지정이 더 정확)
-            val google = googleService()
-            engineLabel = if (google != null) "Google 인식" else "기본 인식"
-            if (google != null) SpeechRecognizer.createSpeechRecognizer(context, google)
-            else SpeechRecognizer.createSpeechRecognizer(context)
+        val engine = AppSettings.speechEngine
+        val r: SpeechRecognizer = when {
+            engine == SpeechEngine.ON_DEVICE && continuous && onDeviceOk && Build.VERSION.SDK_INT >= 33 &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(context) -> {
+                usingOnDevice = true
+                engineLabel = "기기 안 연속 인식"
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+            }
+            engine == SpeechEngine.SYSTEM -> {
+                engineLabel = "폰 기본 인식기"
+                SpeechRecognizer.createSpeechRecognizer(context)
+            }
+            else -> {
+                // 삼성 기본 인식기보다 Google 인식기를 우선 사용 (부분 결과·언어 지정이 더 정확)
+                val google = googleService()
+                engineLabel = if (google != null) "Google 인식" else "폰 기본 인식기"
+                if (google != null) SpeechRecognizer.createSpeechRecognizer(context, google)
+                else SpeechRecognizer.createSpeechRecognizer(context)
+            }
         }
         r.setRecognitionListener(listener)
         recognizer = r
+    }
+
+    private fun offline(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+        return cm.activeNetwork == null
     }
 
     private fun googleService(): ComponentName? {
@@ -148,6 +163,8 @@ class SpeechListener(private val context: Context) {
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            // 인터넷이 없으면 폰에 받아 둔 오프라인 음성 데이터로
+            if (offline()) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, if (continuous) 900L else 1500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, if (continuous) 700L else 1200L)
             // 안드로이드 13+: 한 번 시작하면 문장마다 결과를 주면서 계속 듣기 (다시 시작할 때 생기는 끊김 없음)

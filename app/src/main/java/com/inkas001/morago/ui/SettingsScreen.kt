@@ -68,6 +68,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                 item { VoiceSection() }
                 item {
                     Section("듣기") {
+                        PickerRow("음성인식", s.speechEngine.title, com.inkas001.morago.core.SpeechEngine.entries.map { it.title }) { i ->
+                            s.updateSpeechEngine(com.inkas001.morago.core.SpeechEngine.entries[i])
+                        }
+                        Divider()
                         PickerRow("마이크", s.micMode.title, MicMode.entries.map { it.title }) { i ->
                             s.updateMicMode(MicMode.entries[i])
                         }

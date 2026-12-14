@@ -46,6 +46,7 @@ object AppSettings {
     var voiceLangId by mutableStateOf("ko"); private set
     // 듣기
     var micMode by mutableStateOf(MicMode.AUTO); private set
+    var speechEngine by mutableStateOf(SpeechEngine.GOOGLE); private set
     var pauseWhileSpeaking by mutableStateOf(false); private set
     var smartSplit by mutableStateOf(false); private set
     // My AI
@@ -65,6 +66,7 @@ object AppSettings {
         speechPitch = prefs.getFloat("speechPitch", 1.0f)
         voiceLangId = prefs.getString("voiceLang", "ko") ?: "ko"
         micMode = enumValue(prefs.getString("micMode", null), MicMode.AUTO)
+        speechEngine = enumValue(prefs.getString("speechEngine", null), SpeechEngine.GOOGLE)
         pauseWhileSpeaking = prefs.getBoolean("pauseWhileSpeaking", false)
         smartSplit = prefs.getBoolean("smartSplit", false)
         chatApp = enumValue(prefs.getString("chatApp", null), ChatApp.GEMINI)
@@ -83,6 +85,7 @@ object AppSettings {
     fun updateSpeechRate(v: Float) { speechRate = v; prefs.edit().putFloat("speechRate", v).apply() }
     fun updateSpeechPitch(v: Float) { speechPitch = v; prefs.edit().putFloat("speechPitch", v).apply() }
     fun updateVoiceLang(id: String) { voiceLangId = id; prefs.edit().putString("voiceLang", id).apply() }
+    fun updateSpeechEngine(e: SpeechEngine) { speechEngine = e; prefs.edit().putString("speechEngine", e.name).apply() }
     fun updateMicMode(m: MicMode) { micMode = m; prefs.edit().putString("micMode", m.name).apply() }
     fun updatePauseWhileSpeaking(on: Boolean) { pauseWhileSpeaking = on; prefs.edit().putBoolean("pauseWhileSpeaking", on).apply() }
     fun updateSmartSplit(on: Boolean) { smartSplit = on; prefs.edit().putBoolean("smartSplit", on).apply() }
