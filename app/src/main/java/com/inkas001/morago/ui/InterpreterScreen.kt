@@ -7,7 +7,16 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.media.projection.MediaProjectionManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -54,6 +63,9 @@ object InterpreterModel {
     var isRunning by mutableStateOf(false); private set
     var errorMessage by mutableStateOf<String?>(null)
     var speakOut by mutableStateOf(true)
+    /** true: 내부 소리(다른 앱 소리) / false: 외부 소리(마이크) */
+    var internalMode by mutableStateOf(false)
+    private var appContext: Context? = null
     var engineLabel by mutableStateOf("")
 
     private fun headsetConnected(context: Context): Boolean {
@@ -86,7 +98,27 @@ object InterpreterModel {
         }
     }
 
+    /** 내부 소리 통역 시작 (CaptureService 가 소리를 넘겨줌) */
+    fun startInternal(context: Context) {
+        appContext = context.applicationContext
+        errorMessage = null
+        isRunning = true
+        preparing = true
+        engineLabel = "내부 소리 음성인식 준비 중…"
+        val app = context.applicationContext
+        val list: List<() -> Hearing> = when (AppSettings.speechEngine) {
+            SpeechEngine.VOSK -> listOf({ VoskPcmHearing(app) }, { MlKitPcmHearing() })
+            else -> listOf({ MlKitPcmHearing() }, { VoskPcmHearing(app) })
+        }
+        startJob?.cancel()
+        startJob = appScope.launch { startFrom(context, list, 0, internal = true) }
+    }
+
+    /** 알림·자막 창에서 꺼졌을 때 */
+    fun stopFromService() { if (isRunning && internalMode) stop() }
+
     fun start(context: Context) {
+        appContext = context.applicationContext
         errorMessage = null
         isRunning = true
         preparing = true
@@ -96,27 +128,29 @@ object InterpreterModel {
     }
 
     /** index 번째 엔진부터 써 보고, 안 되면 다음 엔진으로 */
-    private suspend fun startFrom(context: Context, list: List<() -> Hearing>, index: Int) {
+    private suspend fun startFrom(context: Context, list: List<() -> Hearing>, index: Int, internal: Boolean = false) {
         if (!isRunning) return
         if (index >= list.size) {
             preparing = false
-            errorMessage = "음성인식을 시작하지 못했습니다. 설정 → 오프라인 데이터에서 언어 데이터를 받거나 인터넷을 확인하세요."
+            errorMessage = if (internal) "내부 소리 통역에는 기기 안 인식(ML Kit) 또는 Vosk 언어 데이터가 필요합니다. 설정 → 오프라인 데이터에서 받으세요."
+                else "음성인식을 시작하지 못했습니다. 설정 → 오프라인 데이터에서 언어 데이터를 받거나 인터넷을 확인하세요."
             stop(); return
         }
         val h = list[index]()
         val ok = try { h.prepare(their) } catch (e: Throwable) { false }
         if (!isRunning) { h.stop(); return }
-        if (!ok) { h.stop(); startFrom(context, list, index + 1); return }
+        if (!ok) { h.stop(); startFrom(context, list, index + 1, internal); return }
         h.onPartial = { partial(it) }
         h.onFinal = { final(it) }
         h.onFail = { msg ->
             // 이 엔진이 멈추면 다음 엔진으로 자동 전환
             h.stop()
-            if (isRunning) appScope.launch { startFrom(context, list, index + 1) }
+            if (isRunning) appScope.launch { startFrom(context, list, index + 1, internal) }
         }
         hearing = h
         // 이어폰이 없으면(폰 스피커) 번역 음성이 다시 마이크로 들어가므로 읽는 동안 자동으로 듣기 멈춤
-        val pause = AppSettings.pauseWhileSpeaking || !headsetConnected(context)
+        // (내부 소리는 Morago 자신의 소리를 빼고 받으므로 멈출 필요 없음)
+        val pause = !internal && (AppSettings.pauseWhileSpeaking || !headsetConnected(context))
         Speaker.onSpeakingChanged = { speaking ->
             if (pause && isRunning) { if (speaking) hearing?.pause() else hearing?.resume() }
         }
@@ -127,6 +161,7 @@ object InterpreterModel {
 
     fun stop() {
         startJob?.cancel()
+        if (InternalAudio.running) appContext?.let { InternalAudio.stop(it) }
         hearing?.stop()
         hearing = null
         Speaker.stop()
@@ -227,14 +262,41 @@ fun InterpreterScreen(onBack: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val view = LocalView.current
 
-    DisposableEffect(Unit) { onDispose { m.stop(); view.keepScreenOn = false } }
+    // 내부 소리 통역은 화면을 떠나도 다른 앱 위에서 계속
+    DisposableEffect(Unit) { onDispose { if (!InternalAudio.running) m.stop(); view.keepScreenOn = false } }
+    val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val data = res.data
+        if (res.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            InternalAudio.start(context, res.resultCode, data)
+            m.startInternal(context)
+        } else toast(context, "내부 소리 듣기를 허용하지 않았습니다")
+    }
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    fun startInternal() {
+        if (Build.VERSION.SDK_INT < 29) { toast(context, "내부 소리 통역은 안드로이드 10 이상에서 됩니다"); return }
+        if (!Settings.canDrawOverlays(context)) {
+            toast(context, "'다른 앱 위에 표시'를 허용한 뒤 다시 눌러 주세요")
+            context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        withMic {
+            PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) {
+                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+        }
+    }
     LaunchedEffect(m.isRunning) {
         view.keepScreenOn = m.isRunning
         if (m.isRunning) { delay(2000); if (m.isRunning) controlsVisible = false } else controlsVisible = true
     }
 
     fun startStop() {
-        if (m.isRunning) m.stop() else withMic { PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { m.start(context) } }
+        if (m.isRunning) m.stop()
+        else if (m.internalMode) startInternal()
+        else withMic { PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { m.start(context) } }
     }
 
     BoxWithConstraints(
@@ -290,6 +352,18 @@ fun InterpreterScreen(onBack: () -> Unit) {
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 m.errorMessage?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+                // 소리 선택: 외부(마이크) / 내부(다른 앱 소리)
+                Row(Modifier.padding(bottom = 10.dp).clip(RoundedCornerShape(50)).background(Color.White).padding(3.dp)) {
+                    listOf(false to "🎤 외부 소리", true to "📱 내부 소리").forEach { (internal, label) ->
+                        val sel = m.internalMode == internal
+                        Text(label, fontSize = 13.sp, color = if (sel) Color.White else Color(0xFF3A3A3C),
+                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
+                                .clickable(enabled = !m.isRunning) { m.internalMode = internal }
+                                .padding(horizontal = 14.dp, vertical = 6.dp))
+                    }
+                }
+                if (m.internalMode && !m.isRunning) Text("유튜브 등 다른 앱의 소리를 듣고, 다른 앱 위에 자막 창을 띄웁니다.",
+                    color = MColors.secondaryText, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
                 if (m.isRunning && m.engineLabel.isNotEmpty()) Text(m.engineLabel, color = MColors.secondaryText, fontSize = 11.sp,
                     modifier = Modifier.padding(bottom = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(26.dp)) {

@@ -1,0 +1,406 @@
+package com.inkas001.morago.core
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.Process
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragIndicator
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.google.mlkit.genai.common.audio.AudioSource
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizer
+import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
+import com.google.mlkit.genai.speechrecognition.speechRecognizerRequest
+import com.inkas001.morago.MainActivity
+import com.inkas001.morago.ui.InterpreterModel
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import org.vosk.Model
+import org.vosk.Recognizer
+import java.io.OutputStream
+
+/**
+ * 내부 소리 통역: 다른 앱(유튜브 등)에서 나오는 소리를 직접 받아서 듣기.
+ * MediaProjection + AudioPlaybackCapture (안드로이드 10 이상), 다른 앱 위에 자막 창 표시.
+ */
+object InternalAudio {
+    const val SAMPLE_RATE = 16000
+    /** 받은 소리를 넘겨줄 곳 (음성인식 엔진) */
+    @Volatile var sink: ((ByteArray, Int) -> Unit)? = null
+    var running by mutableStateOf(false)
+    var overlayLarge by mutableStateOf(false)
+
+    fun start(context: Context, resultCode: Int, data: Intent) {
+        val i = Intent(context, CaptureService::class.java)
+            .putExtra("code", resultCode).putExtra("data", data)
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+    }
+
+    fun stop(context: Context) {
+        context.stopService(Intent(context, CaptureService::class.java))
+        running = false
+    }
+}
+
+class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
+    private var projection: MediaProjection? = null
+    private var record: AudioRecord? = null
+    private var thread: Thread? = null
+    @Volatile private var capturing = false
+    private var overlay: ComposeView? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    // 자막 창(Compose)을 서비스에서 그리기 위한 수명 주기
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    private val savedState = SavedStateRegistryController.create(this)
+    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        savedState.performRestore(null)
+        lifecycleRegistry.currentState = Lifecycle.State.CREATED
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startAsForeground()
+        val code = intent?.getIntExtra("code", 0) ?: 0
+        @Suppress("DEPRECATION") val data: Intent? = intent?.getParcelableExtra("data")
+        if (data == null || projection != null) return START_NOT_STICKY
+        try {
+            val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val mp = mpm.getMediaProjection(code, data) ?: run { stopSelf(); return START_NOT_STICKY }
+            mp.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { main.post { InterpreterModel.stopFromService(); stopSelf() } }
+            }, main)
+            projection = mp
+            startCapture(mp)
+            showOverlay()
+            InternalAudio.running = true
+        } catch (e: Exception) {
+            InterpreterModel.errorMessage = "내부 소리를 받지 못했습니다: ${e.message}"
+            stopSelf()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startAsForeground() {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel("capture", "내부 소리 통역", NotificationManager.IMPORTANCE_LOW))
+        }
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+        val n: Notification = NotificationCompat.Builder(this, "capture")
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle("Morago 내부 소리 통역 중")
+            .setContentText("다른 앱의 소리를 듣고 번역하고 있습니다")
+            .setContentIntent(open)
+            .setOngoing(true)
+            .build()
+        val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
+        ServiceCompat.startForeground(this, 7, n, type)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startCapture(mp: MediaProjection) {
+        if (Build.VERSION.SDK_INT < 29) throw IllegalStateException("안드로이드 10 이상에서만 됩니다")
+        val config = AudioPlaybackCaptureConfiguration.Builder(mp)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .excludeUid(Process.myUid())   // Morago 자신의 번역 음성은 제외
+            .build()
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(InternalAudio.SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .build()
+        val minBuf = AudioRecord.getMinBufferSize(InternalAudio.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val r = AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(maxOf(minBuf * 2, 8192))
+            .setAudioPlaybackCaptureConfig(config).build()
+        record = r
+        r.startRecording()
+        capturing = true
+        thread = Thread {
+            val buf = ByteArray(3200)   // 0.1초
+            while (capturing) {
+                val n = r.read(buf, 0, buf.size)
+                if (n > 0) InternalAudio.sink?.invoke(buf, n)
+            }
+        }.also { it.start() }
+    }
+
+    private fun showOverlay() {
+        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 0; y = 200 }
+        val view = ComposeView(this)
+        view.setViewTreeLifecycleOwner(this)
+        view.setViewTreeSavedStateRegistryOwner(this)
+        view.setContent {
+            OverlayPanel(
+                onDrag = { dx, dy ->
+                    params.x += dx.toInt(); params.y += dy.toInt()
+                    try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
+                },
+                onClose = { InterpreterModel.stop(); stopSelf() },
+                onOpenApp = {
+                    startActivity(Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                },
+            )
+        }
+        lifecycleRegistry.currentState = Lifecycle.State.RESUMED
+        wm.addView(view, params)
+        overlay = view
+    }
+
+    override fun onDestroy() {
+        capturing = false
+        try { record?.stop() } catch (_: Exception) {}
+        try { record?.release() } catch (_: Exception) {}
+        record = null
+        try { projection?.stop() } catch (_: Exception) {}
+        projection = null
+        overlay?.let { v -> try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v) } catch (_: Exception) {} }
+        overlay = null
+        lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
+        InternalAudio.running = false
+        super.onDestroy()
+    }
+}
+
+/** 다른 앱 위에 뜨는 작은 통역 창 (위: 원문 · 아래: 번역) */
+@Composable
+private fun OverlayPanel(onDrag: (Float, Float) -> Unit, onClose: () -> Unit, onOpenApp: () -> Unit) {
+    val lines = InterpreterModel.lines
+    val large = InternalAudio.overlayLarge
+    val show = if (large) 4 else 2
+    val recent = lines.filter { it.original.isNotBlank() }.takeLast(show)
+    Column(
+        Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(Color(0xEE1C1C1E)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().pointerInput(Unit) {
+                detectDragGestures { change, drag -> change.consume(); onDrag(drag.x, drag.y) }
+            }.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.DragIndicator, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+            Text(" Morago · ${AppSettings.theirLang.name} → ${AppSettings.myLang.name}", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+            Spacer(Modifier.weight(1f))
+            Icon(if (large) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull, "크기", tint = Color.White,
+                modifier = Modifier.size(30.dp).clickable { InternalAudio.overlayLarge = !large }.padding(6.dp))
+            Icon(Icons.Filled.Home, "앱 열기", tint = Color.White,
+                modifier = Modifier.size(30.dp).clickable { onOpenApp() }.padding(6.dp))
+            Icon(Icons.Filled.Close, "끄기", tint = Color.White,
+                modifier = Modifier.size(30.dp).clickable { onClose() }.padding(6.dp))
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            if (recent.isEmpty()) Text("소리를 기다리는 중…", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+            recent.forEachIndexed { i, l ->
+                val current = i == recent.size - 1
+                Text(l.original, color = if (current) Color.White else Color.White.copy(alpha = 0.55f),
+                    fontSize = if (current) 15.sp else 12.sp, maxLines = if (large) 3 else 2)
+            }
+        }
+        Column(Modifier.fillMaxWidth().background(Color(0xFF3B2A5C)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+            recent.forEachIndexed { i, l ->
+                val current = i == recent.size - 1
+                if (l.translated.isNotBlank()) Text(l.translated, color = if (current) Color.White else Color.White.copy(alpha = 0.6f),
+                    fontSize = if (current) 17.sp else 13.sp, fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = if (large) 3 else 2)
+            }
+            if (recent.isEmpty()) Text(" ", fontSize = 13.sp)
+        }
+    }
+}
+
+// MARK: 받은 소리(PCM)로 듣는 엔진
+
+private val pcmScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+/** ML Kit 기기 안 인식에 소리를 파이프로 흘려보내기 */
+class MlKitPcmHearing : Hearing {
+    override val label = "기기 안 인식 (ML Kit) · 내부 소리"
+    override var onPartial: (String) -> Unit = {}
+    override var onFinal: (String) -> Unit = {}
+    override var onLevel: (Float) -> Unit = {}
+    override var onFail: (String) -> Unit = {}
+    private var client: SpeechRecognizer? = null
+    private var out: OutputStream? = null
+    private var job: Job? = null
+    private var running = false
+    private var failures = 0
+
+    override suspend fun prepare(lang: Lang): Boolean {
+        if (!MlKitSpeech.ensure(lang, download = true)) return false
+        client = MlKitSpeech.client(lang)
+        return client != null
+    }
+
+    override fun start() {
+        running = true
+        InternalAudio.sink = { b, n -> try { out?.write(b, 0, n) } catch (_: Exception) {} }
+        session()
+    }
+
+    private fun session() {
+        val c = client ?: return
+        job?.cancel()
+        try { out?.close() } catch (_: Exception) {}
+        val pipe = ParcelFileDescriptor.createPipe()
+        out = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
+        val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(InternalAudio.SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
+        job = pcmScope.launch {
+            try {
+                val src = AudioSource.fromPfd(pipe[0], AudioSource.Mode.STREAMING, format)
+                c.startRecognition(speechRecognizerRequest { audioSource = src }).collect { r ->
+                    when (r) {
+                        is SpeechRecognizerResponse.PartialTextResponse -> if (r.text.isNotBlank()) onPartial(r.text.trim())
+                        is SpeechRecognizerResponse.FinalTextResponse -> { failures = 0; if (r.text.isNotBlank()) onFinal(r.text.trim()) }
+                        is SpeechRecognizerResponse.ErrorResponse -> throw r.e
+                        else -> {}
+                    }
+                }
+                if (running) session()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                failures++
+                if (!running) return@launch
+                if (failures >= 3) { running = false; onFail(e.message ?: "ML Kit 오류") }
+                else { delay(500); if (running) session() }
+            }
+        }
+    }
+
+    override fun stop() {
+        running = false
+        InternalAudio.sink = null
+        job?.cancel()
+        try { out?.close() } catch (_: Exception) {}
+        val c = client
+        pcmScope.launch { try { c?.stopRecognition() } catch (_: Throwable) {}; try { c?.close() } catch (_: Throwable) {} }
+        client = null
+    }
+    override fun pause() {}
+    override fun resume() {}
+}
+
+/** Vosk 에 소리를 바로 넣기 */
+class VoskPcmHearing(private val context: Context) : Hearing {
+    override val label = "Vosk 오프라인 인식 · 내부 소리"
+    override var onPartial: (String) -> Unit = {}
+    override var onFinal: (String) -> Unit = {}
+    override var onLevel: (Float) -> Unit = {}
+    override var onFail: (String) -> Unit = {}
+    private var lang: Lang = Lang.find("en")
+    private var model: Model? = null
+    private var rec: Recognizer? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var lastPartial = ""
+    private var lastPartialAt = 0L
+
+    override suspend fun prepare(lang: Lang): Boolean {
+        this.lang = lang
+        val path = VoskModels.modelPath(context, lang) ?: return false
+        return try {
+            withContext(Dispatchers.IO) { model = Model(path); rec = Recognizer(model, InternalAudio.SAMPLE_RATE.toFloat()) }
+            true
+        } catch (e: Throwable) { false }
+    }
+
+    private fun clean(s: String) = s.trim().let { if (lang.id == "ja" || lang.id == "zh") it.replace(" ", "") else it }
+
+    override fun start() {
+        val r = rec ?: run { onFail("Vosk 모델이 없습니다"); return }
+        InternalAudio.sink = { b, n ->
+            try {
+                if (r.acceptWaveForm(b, n)) {
+                    val t = clean(JSONObject(r.result).optString("text"))
+                    lastPartial = ""
+                    if (t.isNotEmpty()) main.post { onFinal(t) }
+                } else {
+                    val now = System.currentTimeMillis()
+                    if (now - lastPartialAt > 300) {
+                        lastPartialAt = now
+                        val t = clean(JSONObject(r.partialResult).optString("partial"))
+                        if (t.isNotEmpty() && t != lastPartial) { lastPartial = t; main.post { onPartial(t) } }
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun stop() {
+        InternalAudio.sink = null
+        try { rec?.close() } catch (_: Throwable) {}
+        try { model?.close() } catch (_: Throwable) {}
+        rec = null; model = null
+    }
+    override fun pause() {}
+    override fun resume() {}
+}

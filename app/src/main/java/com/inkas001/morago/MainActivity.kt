@@ -27,10 +27,11 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         // 앱을 닫거나 다른 앱으로 가면 마이크와 읽기를 모두 멈춤
-        InterpreterModel.stop()
+        // 내부 소리 통역은 다른 앱 위에서 계속 돌아야 하므로 멈추지 않음
+        if (!com.inkas001.morago.core.InternalAudio.running) InterpreterModel.stop()
         ConversationModel.cancel()
         SmartTalkModel.cancel()
-        Speaker.stop()
+        if (!com.inkas001.morago.core.InternalAudio.running) Speaker.stop()
     }
 }
 
