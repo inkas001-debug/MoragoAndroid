@@ -34,11 +34,28 @@ object Speaker {
     private var active = false
     private const val MAX_WAITING = 2
 
+    private var appContext: Context? = null
+    private var enginePkg: String? = null
+
+    /** 폰에 설치된 음성 엔진 (구글, 삼성 등) */
+    fun engines(): List<TextToSpeech.EngineInfo> = try { tts?.engines ?: emptyList() } catch (e: Exception) { emptyList() }
+
+    /** 음성 엔진 바꾸기 (null: 폰 기본) */
+    fun switchEngine(pkg: String?) {
+        if (pkg == enginePkg && tts != null) return
+        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
+        tts = null
+        ready = false
+        appContext?.let { init(it) }
+    }
+
     fun init(context: Context) {
         if (tts != null) return
-        tts = TextToSpeech(context.applicationContext) { status ->
-            ready = status == TextToSpeech.SUCCESS
-        }.also { t ->
+        appContext = context.applicationContext
+        enginePkg = AppSettings.ttsEngine
+        val listener = TextToSpeech.OnInitListener { status -> ready = status == TextToSpeech.SUCCESS }
+        tts = (if (enginePkg != null) TextToSpeech(context.applicationContext, listener, enginePkg)
+               else TextToSpeech(context.applicationContext, listener)).also { t ->
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) { main.post { finished() } }
@@ -58,6 +75,46 @@ object Speaker {
             .sortedWith(compareBy<Voice>({ it.isNetworkConnectionRequired }, { -it.quality }, { it.name }))
     }
 
+    /**
+     * 구글 음성 이름표로 본 성별 (안드로이드가 성별을 직접 알려 주지 않아 알려진 이름만 표시, 일부 틀릴 수 있음)
+     */
+    private val genderByCode = mapOf(
+        // 한국어
+        "ism" to "여성", "kob" to "여성", "koc" to "남성", "kod" to "남성",
+        // 영어
+        "iob" to "여성", "iog" to "여성", "iol" to "남성", "iom" to "남성", "tpc" to "여성", "tpd" to "남성",
+        "tpf" to "여성", "sfg" to "여성", "gba" to "여성", "gbb" to "남성", "gbc" to "여성", "gbd" to "남성", "rjs" to "남성", "fis" to "여성",
+        // 일본어
+        "htm" to "여성", "jab" to "여성", "jac" to "남성", "jad" to "남성",
+        // 중국어
+        "ccc" to "여성", "ccd" to "남성", "cce" to "여성", "ssa" to "여성", "ssb" to "남성",
+        // 스페인어·프랑스어·독일어
+        "eea" to "여성", "eec" to "여성", "eed" to "남성", "eef" to "남성",
+        "fra" to "여성", "frb" to "남성", "frc" to "여성", "frd" to "남성", "vlf" to "여성",
+        "dea" to "여성", "deb" to "남성", "deg" to "남성", "nfh" to "여성",
+    )
+
+    fun gender(v: Voice): String? {
+        val n = v.name.lowercase()
+        // 삼성 엔진: 이름에 female/male, f00/m00 등이 들어감
+        if ("female" in n || Regex("[-_]f\\d").containsMatchIn(n)) return "여성"
+        if ("male" in n || Regex("[-_]m\\d").containsMatchIn(n)) return "남성"
+        val code = Regex("-x-([a-z]{3})").find(n)?.groupValues?.get(1) ?: return null
+        return genderByCode[code]
+    }
+
+    /** 목록에서 이 목소리 하나만 들어보기 */
+    fun preview(v: Voice, lang: Lang) {
+        val t = tts ?: return
+        queue.clear()
+        t.voice = v
+        t.setSpeechRate(AppSettings.speechRate)
+        t.setPitch(1f)
+        active = true
+        speakingId = "preview-${v.name}"
+        t.speak(sample(lang), TextToSpeech.QUEUE_FLUSH, Bundle(), "p${System.nanoTime()}")
+    }
+
     fun voiceLabel(v: Voice, index: Int): String {
         val quality = when {
             v.quality >= Voice.QUALITY_VERY_HIGH -> "최고 품질"
@@ -66,7 +123,8 @@ object Speaker {
         }
         val where = if (v.isNetworkConnectionRequired) "인터넷" else "기기 안"
         val region = v.locale.country
-        return "목소리 ${index + 1} · $quality · $where" + if (region.isNotBlank()) " ($region)" else ""
+        val g = gender(v)?.let { "$it · " } ?: ""
+        return "목소리 ${index + 1} · $g$quality · $where" + if (region.isNotBlank()) " ($region)" else ""
     }
 
     private fun applyVoice(t: TextToSpeech, lang: Lang, rate: Float) {

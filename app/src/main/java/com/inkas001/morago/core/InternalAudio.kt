@@ -187,14 +187,17 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         if (!AppSettings.floatingWindow) return
         if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val dm = resources.displayMetrics
+        val (savedW, savedH) = AppSettings.overlaySize()
+        val minW = (200 * dm.density).toInt(); val minH = (110 * dm.density).toInt()
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (savedW > 0) savedW else (dm.widthPixels * 0.94f).toInt(),
+            if (savedH > 0) savedH else (220 * dm.density).toInt(),
             if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 0; y = 200 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = (dm.widthPixels * 0.03f).toInt(); y = 200 }
         val view = ComposeView(this)
         view.setViewTreeLifecycleOwner(this)
         view.setViewTreeSavedStateRegistryOwner(this)
@@ -204,6 +207,13 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     params.x += dx.toInt(); params.y += dy.toInt()
                     try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
                 },
+                onResize = { dx, dy ->
+                    // 오른쪽 아래 모서리를 끌어 가로·세로 크기 조절
+                    params.width = (params.width + dx.toInt()).coerceIn(minW, dm.widthPixels)
+                    params.height = (params.height + dy.toInt()).coerceIn(minH, dm.heightPixels)
+                    try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
+                },
+                onResizeEnd = { AppSettings.saveOverlaySize(params.width, params.height) },
                 onClose = { InterpreterModel.stop(); stopSelf() },
                 onOpenApp = {
                     startActivity(Intent(this, MainActivity::class.java)
@@ -231,56 +241,70 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     }
 }
 
-/** 다른 앱 위에 뜨는 작은 통역 창 (위: 원문 · 아래: 번역) */
+/** 다른 앱 위에 뜨는 통역 창 (위: 원문 · 아래: 번역). 위 막대로 이동, 오른쪽 아래 ◢ 로 크기 조절 */
 @Composable
-private fun OverlayPanel(onDrag: (Float, Float) -> Unit, onClose: () -> Unit, onOpenApp: () -> Unit) {
+private fun OverlayPanel(
+    onDrag: (Float, Float) -> Unit,
+    onResize: (Float, Float) -> Unit,
+    onResizeEnd: () -> Unit,
+    onClose: () -> Unit,
+    onOpenApp: () -> Unit,
+) {
     val lines = InterpreterModel.lines
-    val large = InternalAudio.overlayLarge
-    val show = if (large) 4 else 2
     // 소리로 다 읽은 줄(원문·번역)은 창에서 빼고, 읽는 중인 줄은 파란색. 읽기를 끈 경우에는 최근 줄을 그대로 보여 줌
     val visible = lines.filter { it.original.isNotBlank() }
-    val recent = (if (InterpreterModel.speakOut) visible.filter { !it.spoken && !it.skipped } else visible).takeLast(show)
+    val recent = (if (InterpreterModel.speakOut) visible.filter { !it.spoken && !it.skipped } else visible).takeLast(6)
     val blue = Color(0xFF6FB6FF)
-    Column(
-        Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(Color(0xEE1C1C1E)),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().pointerInput(Unit) {
-                detectDragGestures { change, drag -> change.consume(); onDrag(drag.x, drag.y) }
-            }.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Filled.DragIndicator, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
-            Text(" Morago · ${AppSettings.theirLang.name} → ${AppSettings.myLang.name}", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
-            Spacer(Modifier.weight(1f))
-            Icon(if (large) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull, "크기", tint = Color.White,
-                modifier = Modifier.size(30.dp).clickable { InternalAudio.overlayLarge = !large }.padding(6.dp))
-            Icon(Icons.Filled.Home, "앱 열기", tint = Color.White,
-                modifier = Modifier.size(30.dp).clickable { onOpenApp() }.padding(6.dp))
-            Icon(Icons.Filled.Close, "끄기", tint = Color.White,
-                modifier = Modifier.size(30.dp).clickable { onClose() }.padding(6.dp))
-        }
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-            if (recent.isEmpty()) Text(if (InterpreterModel.preparing) "음성인식 준비 중…" else "듣는 중…",
-                color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
-            recent.forEachIndexed { i, l ->
-                val current = i == recent.size - 1
-                val speaking = Speaker.speakingId == l.id
-                Text(l.original, color = if (speaking) blue else if (current) Color.White else Color.White.copy(alpha = 0.55f),
-                    fontSize = if (current) 15.sp else 12.sp, maxLines = if (large) 3 else 2)
+    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Color(0xEE1C1C1E))) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().pointerInput(Unit) {
+                    detectDragGestures { change, drag -> change.consume(); onDrag(drag.x, drag.y) }
+                }.padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.DragIndicator, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                Text(" ${AppSettings.theirLang.name} → ${AppSettings.myLang.name}", color = Color.White.copy(alpha = 0.7f),
+                    fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                Icon(Icons.Filled.Home, "앱 열기", tint = Color.White,
+                    modifier = Modifier.size(30.dp).clickable { onOpenApp() }.padding(6.dp))
+                Icon(Icons.Filled.Close, "끄기", tint = Color.White,
+                    modifier = Modifier.size(30.dp).clickable { onClose() }.padding(6.dp))
+            }
+            // 원문 (최신 줄이 아래에 보이도록)
+            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.BottomStart) {
+                Column {
+                    if (recent.isEmpty()) Text(if (InterpreterModel.preparing) "음성인식 준비 중…" else "듣는 중…",
+                        color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+                    recent.forEachIndexed { i, l ->
+                        val current = i == recent.size - 1
+                        val speaking = Speaker.speakingId == l.id
+                        Text(l.original, color = if (speaking) blue else if (current) Color.White else Color.White.copy(alpha = 0.55f),
+                            fontSize = if (current) 15.sp else 12.sp)
+                    }
+                }
+            }
+            // 번역
+            Box(Modifier.weight(1.2f).fillMaxWidth().background(Color(0xFF3B2A5C)).padding(horizontal = 12.dp, vertical = 4.dp),
+                contentAlignment = Alignment.BottomStart) {
+                Column {
+                    recent.forEachIndexed { i, l ->
+                        val current = i == recent.size - 1
+                        val speaking = Speaker.speakingId == l.id
+                        if (l.translated.isNotBlank()) Text(l.translated,
+                            color = if (speaking) blue else if (current) Color.White else Color.White.copy(alpha = 0.6f),
+                            fontSize = if (current) 17.sp else 13.sp, fontWeight = if (current) FontWeight.Medium else FontWeight.Normal)
+                    }
+                }
             }
         }
-        Column(Modifier.fillMaxWidth().background(Color(0xFF3B2A5C)).padding(horizontal = 12.dp, vertical = 6.dp)) {
-            recent.forEachIndexed { i, l ->
-                val current = i == recent.size - 1
-                val speaking = Speaker.speakingId == l.id
-                if (l.translated.isNotBlank()) Text(l.translated, color = if (speaking) blue else if (current) Color.White else Color.White.copy(alpha = 0.6f),
-                    fontSize = if (current) 17.sp else 13.sp, fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
-                    maxLines = if (large) 3 else 2)
-            }
-            if (recent.isEmpty()) Text(" ", fontSize = 13.sp)
-        }
+        // 크기 조절 손잡이 (오른쪽 아래)
+        Box(
+            Modifier.align(Alignment.BottomEnd).size(30.dp).pointerInput(Unit) {
+                detectDragGestures(onDragEnd = { onResizeEnd() }) { change, drag -> change.consume(); onResize(drag.x, drag.y) }
+            },
+            contentAlignment = Alignment.BottomEnd,
+        ) { Text("◢", color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp, modifier = Modifier.padding(end = 4.dp, bottom = 2.dp)) }
     }
 }
 

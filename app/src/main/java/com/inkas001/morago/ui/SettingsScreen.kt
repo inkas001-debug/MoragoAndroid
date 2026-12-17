@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -178,31 +180,66 @@ private fun limitLabel(v: Int) = if (v == 0) "제한 없음" else "%,d자".forma
 private fun VoiceSection() {
     val s = AppSettings
     val lang = Lang.find(s.voiceLangId)
-    val voices = remember(lang.id, Speaker.ready) { Speaker.voices(lang) }
-    var chosen by remember(lang.id) { mutableStateOf(s.voiceName(lang.id)) }
+    val engines = remember(Speaker.ready) { Speaker.engines() }
+    val voices = remember(lang.id, Speaker.ready, s.ttsEngine) { Speaker.voices(lang) }
+    var chosen by remember(lang.id, s.ttsEngine) { mutableStateOf(s.voiceName(lang.id)) }
+    var filter by remember { mutableStateOf("전체") }
     Section("번역 음성") {
+        if (engines.size > 1) {
+            val names = listOf("폰 기본") + engines.map { it.label }
+            val current = engines.firstOrNull { it.name == s.ttsEngine }?.label ?: "폰 기본"
+            PickerRow("음성 엔진", current, names) { i ->
+                val pkg = if (i == 0) null else engines[i - 1].name
+                s.updateTtsEngine(pkg)
+                Speaker.switchEngine(pkg)
+            }
+            Divider()
+        }
         PickerRow("언어", lang.name, Lang.all.map { it.name }) { i -> s.updateVoiceLang(Lang.all[i].id) }
         Divider()
-        val currentIndex = voices.indexOfFirst { it.name == chosen }
-        val labels = listOf("자동 (가장 좋은 목소리)") + voices.mapIndexed { i, v -> Speaker.voiceLabel(v, i) }
-        PickerRow(
-            "목소리",
-            if (currentIndex >= 0) Speaker.voiceLabel(voices[currentIndex], currentIndex) else labels[0],
-            labels,
-        ) { i ->
-            val name = if (i == 0) null else voices[i - 1].name
-            chosen = name
-            s.setVoiceName(lang.id, name)
+        // 남성 / 여성 거르기
+        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("전체", "남성", "여성").forEach { f ->
+                val sel = filter == f
+                Text(f, fontSize = 13.sp, color = if (sel) Color.White else MColors.purple,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else MColors.page)
+                        .clickable { filter = f }.padding(horizontal = 14.dp, vertical = 6.dp))
+            }
+        }
+        // 자동
+        VoiceRow("자동 (가장 좋은 목소리)", selected = chosen == null, onSelect = { chosen = null; s.setVoiceName(lang.id, null) }, onPlay = {
+            Speaker.speak(Speaker.sample(lang), lang)
+        })
+        voices.forEachIndexed { i, v ->
+            val g = Speaker.gender(v)
+            if (filter == "전체" || g == filter) {
+                VoiceRow(Speaker.voiceLabel(v, i), selected = chosen == v.name,
+                    onSelect = { chosen = v.name; s.setVoiceName(lang.id, v.name) },
+                    onPlay = { Speaker.preview(v, lang) })
+            }
         }
         if (voices.isEmpty()) {
-            Text("이 언어 목소리가 없습니다. 태블릿 설정 → 일반 → 텍스트 음성 변환 → Google 음성 데이터를 내려받으세요.",
+            Text("이 언어 목소리가 없습니다. 폰 설정 → 일반 → 텍스트 음성 변환에서 음성 데이터를 내려받으세요.",
+                fontSize = 12.sp, color = MColors.secondaryText)
+        } else if (filter != "전체" && voices.none { Speaker.gender(it) == filter }) {
+            Text("이름으로 성별을 알 수 있는 $filter 목소리가 없습니다. '전체'에서 ▶로 들어보고 고르세요.",
                 fontSize = 12.sp, color = MColors.secondaryText)
         }
+        Text("성별은 목소리 이름으로 짐작한 것이라 일부 틀릴 수 있습니다. ▶로 들어보고 고르세요.",
+            fontSize = 11.sp, color = MColors.secondaryText, modifier = Modifier.padding(top = 4.dp))
         Divider()
         SliderRow("속도", s.speechRate, 0.5f..1.6f) { s.updateSpeechRate(it) }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { Speaker.speak(Speaker.sample(lang), lang) }) { Text("▶ 들어보기") }
-        }
+    }
+}
+
+@Composable
+private fun VoiceRow(label: String, selected: Boolean, onSelect: () -> Unit, onPlay: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onSelect).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (selected) Icons.Filled.Check else Icons.Filled.ArrowDropDown, null,
+            tint = if (selected) MColors.purple else Color.Transparent, modifier = Modifier.size(20.dp))
+        Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(start = 6.dp),
+            color = if (selected) MColors.purple else Color(0xFF1C1C1E))
+        TextButton(onClick = onPlay) { Text("▶") }
     }
 }
 

@@ -72,6 +72,7 @@ object AppSettings {
         chatApp = enumValue(prefs.getString("chatApp", null), ChatApp.GEMINI)
         loadMore()
         setupDone = prefs.getBoolean("setupDone", false)
+        ttsEngine = prefs.getString("ttsEngine", null)
         floatingWindow = prefs.getBoolean("floatingWindow", false)
     }
 
@@ -87,6 +88,13 @@ object AppSettings {
     fun updateSpeechRate(v: Float) { speechRate = v; prefs.edit().putFloat("speechRate", v).apply() }
     fun updateSpeechPitch(v: Float) { speechPitch = v; prefs.edit().putFloat("speechPitch", v).apply() }
     fun updateVoiceLang(id: String) { voiceLangId = id; prefs.edit().putString("voiceLang", id).apply() }
+    /** 음성 엔진 패키지 (null: 폰 기본) */
+    var ttsEngine by mutableStateOf<String?>(null); private set
+    fun updateTtsEngine(pkg: String?) { ttsEngine = pkg; prefs.edit().putString("ttsEngine", pkg).apply() }
+    // 다른 앱 위 자막 창 크기 (픽셀, 0 이면 기본)
+    fun overlaySize(): Pair<Int, Int> = prefs.getInt("overlayW", 0) to prefs.getInt("overlayH", 0)
+    fun saveOverlaySize(w: Int, h: Int) { prefs.edit().putInt("overlayW", w).putInt("overlayH", h).apply() }
+
     var setupDone by mutableStateOf(false); private set
     /** 내부 소리 통역 때 다른 앱 위에 작은 자막 창 띄우기 */
     var floatingWindow by mutableStateOf(false); private set
