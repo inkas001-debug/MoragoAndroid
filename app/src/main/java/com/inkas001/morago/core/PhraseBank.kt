@@ -164,6 +164,10 @@ object PhraseBank {
 
     /** 기본 답변 4개 (그 언어 표현이 없으면 빈 목록). 뜻은 한국어로 들어 있음 */
     fun replies(heard: String, replyLang: Lang): List<SmartReply> {
+        if (replyLang.id == "zh-Hant") {
+            // 번체: 간체 표현을 번체로 바꿔서
+            return replies(heard, Lang.find("zh")).map { it.copy(text = ChineseScript.toHant(it.text)) }
+        }
         val byLang = bank[replyLang.id] ?: return emptyList()
         val list = byLang[situation(heard)] ?: byLang[Situation.OTHER] ?: return emptyList()
         if (list.size <= 4) return list

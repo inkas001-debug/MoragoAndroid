@@ -11,6 +11,9 @@ data class Lang(
     val mlKitCode: String,
 ) {
     val javaLocale: Locale get() = Locale.forLanguageTag(locale)
+    /** 단어 사이에 띄어쓰기가 없는 언어 */
+    val isCjk: Boolean get() = id == "ja" || id == "zh" || id == "zh-Hant"
+    val isChinese: Boolean get() = id == "zh" || id == "zh-Hant"
 
     companion object {
         val all = listOf(
@@ -18,6 +21,7 @@ data class Lang(
             Lang("en", "영어", "English", "en-US", "en"),
             Lang("ja", "일본어", "Japanese", "ja-JP", "ja"),
             Lang("zh", "중국어(간체)", "Simplified Chinese", "zh-CN", "zh"),
+            Lang("zh-Hant", "중국어(번체)", "Traditional Chinese (Taiwan)", "zh-TW", "zh"),
             Lang("es", "스페인어", "Spanish", "es-ES", "es"),
             Lang("fr", "프랑스어", "French", "fr-FR", "fr"),
             Lang("de", "독일어", "German", "de-DE", "de"),
@@ -69,4 +73,12 @@ enum class SpeechEngine(val title: String) {
     VOSK("Vosk 오프라인 인식"),
     GOOGLE("Google 음성인식"),
     SYSTEM("폰 기본 인식기"),
+}
+
+/** 중국어 간체 ↔ 번체 변환 (폰 내장 ICU, 안드로이드 10 이상) */
+object ChineseScript {
+    private val toHantT by lazy { try { if (android.os.Build.VERSION.SDK_INT >= 29) android.icu.text.Transliterator.getInstance("Hans-Hant") else null } catch (e: Throwable) { null } }
+    private val toHansT by lazy { try { if (android.os.Build.VERSION.SDK_INT >= 29) android.icu.text.Transliterator.getInstance("Hant-Hans") else null } catch (e: Throwable) { null } }
+    fun toHant(s: String): String = try { toHantT?.transliterate(s) ?: s } catch (e: Throwable) { s }
+    fun toHans(s: String): String = try { toHansT?.transliterate(s) ?: s } catch (e: Throwable) { s }
 }

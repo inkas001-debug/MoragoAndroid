@@ -36,11 +36,11 @@ object TextScanner {
     fun recognizerFor(langId: String?): TextRecognizer = when (langId) {
         "ko" -> korean
         "ja" -> japanese
-        "zh" -> chinese
+        "zh", "zh-Hant" -> chinese
         else -> latin
     }
 
-    private fun isCjk(langId: String?) = langId == "ja" || langId == "zh"
+    private fun isCjk(langId: String?) = langId == "ja" || langId == "zh" || langId == "zh-Hant"
 
     suspend fun scan(bitmap: Bitmap, langId: String?, sampleColors: Boolean): List<TextBlock> {
         val result = recognizerFor(langId).process(InputImage.fromBitmap(bitmap, 0)).await()

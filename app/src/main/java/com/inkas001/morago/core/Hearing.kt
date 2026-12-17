@@ -53,12 +53,25 @@ interface Hearing {
 
 private val hearingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+/** 음성인식이 바꿔 둔 소리 모드(통화 모드 등)를 원래대로 */
+object AudioRelease {
+    var appContext: Context? = null
+    fun resetMode() {
+        val am = appContext?.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
+        try {
+            if (am.mode != android.media.AudioManager.MODE_NORMAL) am.mode = android.media.AudioManager.MODE_NORMAL
+            if (android.os.Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice()
+        } catch (_: Throwable) {}
+    }
+}
+
 // MARK: ① ML Kit 기기 안 음성인식 (안드로이드 12 이상)
 
 object MlKitSpeech {
     /** ML Kit 기본 모드가 지원하는 언어 */
     fun locale(lang: Lang): Locale? = when (lang.id) {
         "zh" -> Locale.forLanguageTag("cmn-Hans-CN")
+        "zh-Hant" -> Locale.forLanguageTag("cmn-Hant-TW")
         "en" -> Locale.forLanguageTag("en-US")
         "de", "es", "fr", "hi", "it", "ja", "ko", "pl", "ru", "tr", "vi" -> Locale.forLanguageTag(lang.locale)
         "pt" -> Locale.forLanguageTag("pt-BR")
@@ -117,6 +130,8 @@ class MlKitHearing : Hearing {
     private var paused = false
     private var lastEvent = 0L
     private var failures = 0
+    /** 멈춘 뒤 늦게 도는 세션이 마이크를 다시 잡지 않게 하는 번호 */
+    private var gen = 0
 
     override suspend fun prepare(lang: Lang): Boolean {
         this.lang = lang
@@ -142,11 +157,14 @@ class MlKitHearing : Hearing {
 
     private fun session() {
         val c = client ?: return
+        if (!running || paused) return
+        val myGen = gen
         job?.cancel()
         try { source?.close() } catch (_: Throwable) {}
         lastEvent = System.currentTimeMillis()
         job = hearingScope.launch {
             try {
+                if (myGen != gen || !running) return@launch
                 val src = AudioSource.fromMic()
                 source = src
                 c.startRecognition(speechRecognizerRequest { audioSource = src }).collect { r ->
@@ -174,15 +192,20 @@ class MlKitHearing : Hearing {
 
     override fun stop() {
         running = false
+        gen++
         watchdog?.cancel()
-        job?.cancel()
         val c = client
-        hearingScope.launch {
-            try { c?.stopRecognition() } catch (_: Throwable) {}
-            try { source?.close() } catch (_: Throwable) {}
-            try { c?.close() } catch (_: Throwable) {}
-        }
+        val src = source
         client = null
+        source = null
+        // 마이크를 확실히 놓기: 인식 멈춤 → 소리 입력 닫기 → 작업 취소 (취소되지 않는 정리 작업으로)
+        hearingScope.launch(kotlinx.coroutines.NonCancellable) {
+            try { c?.stopRecognition() } catch (_: Throwable) {}
+            try { src?.close() } catch (_: Throwable) {}
+            job?.cancel()
+            try { c?.close() } catch (_: Throwable) {}
+            AudioRelease.resetMode()
+        }
     }
 
     override fun pause() {
@@ -218,9 +241,12 @@ object VoskModels {
     val sizesMb = mapOf("en" to 40, "ja" to 48, "zh" to 42, "ko" to 82, "es" to 39, "fr" to 41, "de" to 45, "ru" to 45,
         "it" to 48, "pt" to 31, "vi" to 32, "hi" to 42, "tr" to 35, "nl" to 39, "pl" to 50, "uk" to 133)
 
-    fun supported(lang: Lang) = names.containsKey(lang.id)
+    /** 번체 중국어는 간체 모델을 같이 씀 */
+    private fun key(lang: Lang) = if (lang.id == "zh-Hant") "zh" else lang.id
 
-    private fun dir(context: Context, lang: Lang) = File(context.filesDir, "vosk/${lang.id}")
+    fun supported(lang: Lang) = names.containsKey(key(lang))
+
+    private fun dir(context: Context, lang: Lang) = File(context.filesDir, "vosk/${key(lang)}")
 
     fun isInstalled(context: Context, lang: Lang): Boolean = File(dir(context, lang), "ready").exists()
 
@@ -233,13 +259,13 @@ object VoskModels {
 
     /** 내려받아 압축 풀기. progress: 0~1 */
     suspend fun download(context: Context, lang: Lang, progress: (Float) -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
-        val name = names[lang.id] ?: return@withContext false
+        val name = names[key(lang)] ?: return@withContext false
         val d = dir(context, lang)
         try {
             d.deleteRecursively(); d.mkdirs()
             val conn = URL("https://alphacephei.com/vosk/models/$name.zip").openConnection() as HttpURLConnection
             conn.connectTimeout = 20000; conn.readTimeout = 60000
-            val total = conn.contentLengthLong.takeIf { it > 0 } ?: ((sizesMb[lang.id] ?: 50) * 1_000_000L)
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: ((sizesMb[key(lang)] ?: 50) * 1_000_000L)
             var read = 0L
             ZipInputStream(object : java.io.FilterInputStream(conn.inputStream) {
                 override fun read(b: ByteArray, off: Int, len: Int): Int {
@@ -293,7 +319,9 @@ class VoskHearing(private val context: Context) : Hearing {
     private fun clean(s: String): String {
         val t = s.trim()
         // 일본어·중국어는 단어 사이 공백 제거
-        return if (lang.id == "ja" || lang.id == "zh") t.replace(" ", "") else t
+        val joined = if (lang.isCjk) t.replace(" ", "") else t
+        // Vosk 중국어 모델은 간체로 적으므로 번체가 필요하면 바꿈
+        return if (lang.id == "zh-Hant") ChineseScript.toHant(joined) else joined
     }
 
     override fun start() {

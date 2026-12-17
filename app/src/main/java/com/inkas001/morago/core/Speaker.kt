@@ -91,6 +91,8 @@ object Speaker {
         val codes = if (code == "zh") setOf("zh", "cmn") else setOf(code)
         return all.filter { it.locale.language in codes && !it.features.contains("notInstalled") &&
             !(code == "zh" && (it.locale.country == "HK" || it.name.contains("yue"))) }
+            // 번체는 대만 목소리를 먼저
+            .sortedBy { if (lang.id == "zh-Hant") (if (it.locale.country == "TW") 0 else 1) else 0 }
             .sortedWith(compareBy<Voice>({ it.isNetworkConnectionRequired }, { -it.quality }, { it.name }))
     }
 
@@ -232,6 +234,7 @@ object Speaker {
         "ja" -> "こんにちは。モラゴの翻訳音声です。"
         "en" -> "Hello. This is the Morago translation voice."
         "zh" -> "你好，这是 Morago 的翻译语音。"
+        "zh-Hant" -> "你好，這是 Morago 的翻譯語音。"
         "es" -> "Hola. Esta es la voz de traducción de Morago."
         else -> "Hello. This is the Morago translation voice."
     }

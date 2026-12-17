@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppSettings.init(this)
+        com.inkas001.morago.core.AudioRelease.appContext = applicationContext
         Speaker.init(this)
         JapaneseReading.warmUp()
         enableEdgeToEdge()
@@ -28,10 +29,11 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // 앱을 닫거나 다른 앱으로 가면 마이크와 읽기를 모두 멈춤
         // 내부 소리 통역은 다른 앱 위에서 계속 돌아야 하므로 멈추지 않음
-        if (!com.inkas001.morago.core.InternalAudio.running) InterpreterModel.stop()
+        val keep = com.inkas001.morago.core.InternalAudio.running && AppSettings.floatingWindow
+        if (!keep) InterpreterModel.stop()
         ConversationModel.cancel()
         SmartTalkModel.cancel()
-        if (!com.inkas001.morago.core.InternalAudio.running) Speaker.stop()
+        if (!keep) Speaker.stop()
     }
 }
 

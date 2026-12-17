@@ -128,7 +128,7 @@ object PhotoModel {
         val before = sourceId()
         detectIfAuto(joined)
         // 자동 감지로 다른 글자(일본어·중국어·한국어)를 알아냈으면 그 글자 인식기로 다시 읽기
-        if (before != sourceId() && sourceId() in setOf("ja", "zh", "ko")) {
+        if (before != sourceId() && sourceId() in setOf("ja", "zh", "zh-Hant", "ko")) {
             blocks = try { TextScanner.scan(p.bitmap, sourceId(), sampleColors = true) } catch (e: Exception) { blocks }
         }
         if (blocks.isEmpty()) { p.blocks = emptyList(); p.status = "글자를 찾지 못했습니다"; return }

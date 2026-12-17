@@ -73,8 +73,12 @@ object MlTranslate {
 
     suspend fun translate(text: String, from: Lang, to: Lang): String {
         if (from.id == to.id) return text
+        if (from.isChinese && to.isChinese) return if (to.id == "zh-Hant") ChineseScript.toHant(text) else ChineseScript.toHans(text)
         val c = client(from, to) ?: throw IllegalStateException("지원하지 않는 언어입니다")
-        return c.translate(text).await()
+        // 구글 기기 번역은 간체만 지원: 번체는 간체로 바꿔 넣고, 결과는 번체로 바꿈
+        val input = if (from.id == "zh-Hant") ChineseScript.toHans(text) else text
+        val out = c.translate(input).await()
+        return if (to.id == "zh-Hant") ChineseScript.toHant(out) else out
     }
 }
 

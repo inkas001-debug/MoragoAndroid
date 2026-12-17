@@ -170,6 +170,7 @@ object InterpreterModel {
         if (InternalAudio.running) appContext?.let { InternalAudio.stop(it) }
         hearing?.stop()
         hearing = null
+        AudioRelease.resetMode()
         Speaker.stop()
         Speaker.onSpeakingChanged = null
         Speaker.onItemDone = null
@@ -204,7 +205,7 @@ object InterpreterModel {
 
     /** 문장이 끝난 곳(. ? ! 。 등) 또는 너무 길면 단어 사이에서 끊을 위치 */
     private fun cutPoint(s: String): Int {
-        val cjk = their.id == "ja" || their.id == "zh"
+        val cjk = their.isCjk
         var cut = -1
         for (i in s.indices) {
             val c = s[i]
@@ -328,7 +329,13 @@ fun InterpreterScreen(onBack: () -> Unit) {
     val view = LocalView.current
 
     // 내부 소리 통역은 화면을 떠나도 다른 앱 위에서 계속
-    DisposableEffect(Unit) { onDispose { if (!InternalAudio.running) m.stop(); view.keepScreenOn = false } }
+    DisposableEffect(Unit) {
+        onDispose {
+            // 화면을 닫으면 멈춤 (다른 앱 위 자막 창을 켠 내부 소리 통역만 계속)
+            if (!(InternalAudio.running && AppSettings.floatingWindow)) m.stop()
+            view.keepScreenOn = false
+        }
+    }
     val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val data = res.data
         if (res.resultCode == android.app.Activity.RESULT_OK && data != null) {

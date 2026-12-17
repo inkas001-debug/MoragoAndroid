@@ -397,11 +397,14 @@ class MlKitPcmHearing : Hearing {
     override fun stop() {
         running = false
         InternalAudio.sink = null
-        job?.cancel()
-        try { out?.close() } catch (_: Exception) {}
         val c = client
-        pcmScope.launch { try { c?.stopRecognition() } catch (_: Throwable) {}; try { c?.close() } catch (_: Throwable) {} }
         client = null
+        try { out?.close() } catch (_: Exception) {}
+        pcmScope.launch(NonCancellable) {
+            try { c?.stopRecognition() } catch (_: Throwable) {}
+            job?.cancel()
+            try { c?.close() } catch (_: Throwable) {}
+        }
     }
     override fun pause() {}
     override fun resume() {}
@@ -430,7 +433,8 @@ class VoskPcmHearing(private val context: Context) : Hearing {
         } catch (e: Throwable) { false }
     }
 
-    private fun clean(s: String) = s.trim().let { if (lang.id == "ja" || lang.id == "zh") it.replace(" ", "") else it }
+    private fun clean(s: String) = s.trim().let { if (lang.isCjk) it.replace(" ", "") else it }
+        .let { if (lang.id == "zh-Hant") ChineseScript.toHant(it) else it }
 
     override fun start() {
         val r = rec ?: run { onFail("Vosk 모델이 없습니다"); return }

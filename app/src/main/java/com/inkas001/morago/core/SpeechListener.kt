@@ -88,6 +88,16 @@ class SpeechListener(private val context: Context) {
         muteBeeps(false)
     }
 
+    /** 한 번 듣기가 끝나면 인식기를 놓아 마이크가 남지 않게 */
+    private fun release() {
+        main.post {
+            if (running) return@post
+            try { recognizer?.destroy() } catch (_: Exception) {}
+            recognizer = null
+            muteBeeps(false)
+        }
+    }
+
     /** 지금까지 들은 말을 바로 끝내고 결과 받기 */
     fun finishNow() {
         try { recognizer?.stopListening() } catch (_: Exception) {}
@@ -218,7 +228,7 @@ class SpeechListener(private val context: Context) {
             errorStreak = 0
             val t = first(results)
             if (t.isNotEmpty()) onFinal(t)
-            if (continuous) restartSoon(50) else { running = false; onEnd() }
+            if (continuous) restartSoon(50) else { running = false; release(); onEnd() }
         }
         override fun onError(error: Int) {
             if (!running) return
@@ -244,7 +254,7 @@ class SpeechListener(private val context: Context) {
                     onEnd()
                 }
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    if (continuous) restartSoon(50) else { running = false; onEnd() }
+                    if (continuous) restartSoon(50) else { running = false; release(); onEnd() }
                 }
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER,
                 11 /* ERROR_SERVER_DISCONNECTED */ -> {
@@ -263,7 +273,7 @@ class SpeechListener(private val context: Context) {
                 else -> {
                     // 연속 통역에서는 포기하지 않고 조금씩 늦춰 가며 다시 시작 (삼성 기기의 '바쁨' 오류 대비)
                     errorStreak++
-                    if (!continuous) { running = false; onEnd() }
+                    if (!continuous) { running = false; release(); onEnd() }
                     else restartSoon(minOf(300L * errorStreak, 2_000L), recreate = true)
                 }
             }
