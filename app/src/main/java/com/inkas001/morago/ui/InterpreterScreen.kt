@@ -421,6 +421,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
                     if (it != AppSettings.myLangId) { AppSettings.updateMyLang(it); m.clear() }
                 }, filled = false)
                 Spacer(Modifier.weight(1f))
+                SourceToggle()
                 AIChip()
             }
         }
@@ -429,31 +430,13 @@ fun InterpreterScreen(onBack: () -> Unit) {
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 (m.errorMessage ?: Speaker.problem)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
-                // 소리 선택: 외부(마이크) / 내부(다른 앱 소리)
-                Row(Modifier.padding(bottom = 10.dp).clip(RoundedCornerShape(50)).background(Color.White).padding(3.dp)) {
-                    listOf(false to "Ex", true to "In").forEach { (internal, label) ->
-                        val sel = m.internalMode == internal
-                        val fg = if (sel) Color.White else Color(0xFF3A3A3C)
-                        Row(
-                            Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
-                                .clickable(enabled = !m.isRunning) { m.internalMode = internal }
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = fg)
-                            Icon(if (internal) Icons.Filled.SpeakerPhone else Icons.AutoMirrored.Filled.VolumeUp, null,
-                                tint = fg, modifier = Modifier.padding(start = 4.dp).size(18.dp))
-                        }
-                    }
-                }
+                // 내부 소리일 때: 자막 창 띄우기 스위치만
                 if (m.internalMode && !m.isRunning) {
-                    Text("유튜브 등 다른 앱의 소리를 이 화면에서 바로 번역합니다.\n같이 보려면 화면 분할(유튜브 위 · Morago 아래)을 쓰세요.",
-                        color = MColors.secondaryText, fontSize = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.padding(bottom = 4.dp, start = 16.dp, end = 16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
-                        Text("다른 앱 위에 작은 자막 창 띄우기", fontSize = 12.sp, color = Color(0xFF3A3A3C))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(50)).background(Color.White).padding(start = 14.dp, end = 4.dp)) {
+                        Text("자막 창 띄우기", fontSize = 12.sp, color = Color(0xFF3A3A3C))
                         Switch(checked = AppSettings.floatingWindow, onCheckedChange = { AppSettings.updateFloatingWindow(it) },
-                            modifier = Modifier.padding(start = 6.dp).scale(0.8f))
+                            modifier = Modifier.padding(start = 2.dp).scale(0.75f))
                     }
                 }
                 if (m.isRunning && m.engineLabel.isNotEmpty()) Text(m.engineLabel, color = MColors.secondaryText, fontSize = 11.sp,
@@ -540,21 +523,22 @@ private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
 fun TranslateButton(running: Boolean, onClick: () -> Unit) {
     val color = if (running) Color(0xFFFF3B30) else MColors.purple
     Column(
-        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 2.dp),
+        Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         // 옆의 둥근 아이콘(38dp)과 비슷한 크기
-        Box(Modifier.size(width = 30.dp, height = 23.dp)) {
+        Box(Modifier.size(width = 26.dp, height = 20.dp)) {
             Bubble("A", color, tailLeft = true, modifier = Modifier.align(Alignment.TopStart))
             Bubble("文", color, tailLeft = false, modifier = Modifier.align(Alignment.BottomEnd))
         }
-        Text(if (running) "멈춤" else "번역", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color)
+        Text(if (running) "멈춤" else "번역", fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.SemiBold, color = color)
     }
 }
 
 @Composable
 private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modifier) {
-    Box(modifier.size(width = 17.dp, height = 17.dp)) {
+    Box(modifier.size(width = 15.dp, height = 15.dp)) {
         androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
             val r = 4.dp.toPx()
             val h = size.height * 0.80f
@@ -574,7 +558,29 @@ private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modi
             p.close()
             drawPath(p, color)
         }
-        Text(text, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold, lineHeight = 9.sp,
+        Text(text, color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold, lineHeight = 8.sp,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 2.dp))
+    }
+}
+
+/** 소리 선택: Ex(외부, 마이크) / In(내부, 다른 앱 소리) */
+@Composable
+private fun SourceToggle() {
+    val m = InterpreterModel
+    Row(Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(50)).background(Color(0xFFEFEFF4)).padding(2.dp)) {
+        listOf(false to "Ex", true to "In").forEach { (internal, label) ->
+            val sel = m.internalMode == internal
+            val fg = if (sel) Color.White else Color(0xFF3A3A3C)
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
+                    .clickable(enabled = !m.isRunning) { m.internalMode = internal }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
+                Icon(if (internal) Icons.Filled.SpeakerPhone else Icons.AutoMirrored.Filled.VolumeUp, null,
+                    tint = fg, modifier = Modifier.padding(start = 2.dp).size(14.dp))
+            }
+        }
     }
 }
