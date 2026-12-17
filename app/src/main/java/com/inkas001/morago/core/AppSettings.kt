@@ -63,7 +63,7 @@ object AppSettings {
         aiDailyLimit = prefs.getInt("aiDailyLimit", 0)
         aiRepliesOnly = prefs.getBoolean("aiRepliesOnly", false)
         speechRate = prefs.getFloat("speechRate", 1.0f)
-        speechPitch = prefs.getFloat("speechPitch", 1.0f)
+        speechPitch = 1.0f
         voiceLangId = prefs.getString("voiceLang", "ko") ?: "ko"
         micMode = enumValue(prefs.getString("micMode", null), MicMode.AUTO)
         speechEngine = enumValue(prefs.getString("speechEngine2", null), SpeechEngine.AUTO)

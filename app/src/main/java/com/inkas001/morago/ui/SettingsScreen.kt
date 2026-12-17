@@ -58,7 +58,7 @@ fun SettingsScreen(onBack: () -> Unit, openSetup: () -> Unit = {}) {
     val s = AppSettings
     Column(Modifier.fillMaxSize().background(MColors.page)) {
         TopBar(title = "설정", onBack = { Speaker.stop(); onBack() })
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
                 modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -200,7 +200,6 @@ private fun VoiceSection() {
         }
         Divider()
         SliderRow("속도", s.speechRate, 0.5f..1.6f) { s.updateSpeechRate(it) }
-        SliderRow("높낮이", s.speechPitch, 0.6f..1.5f) { s.updateSpeechPitch(it) }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { Speaker.speak(Speaker.sample(lang), lang) }) { Text("▶ 들어보기") }
         }

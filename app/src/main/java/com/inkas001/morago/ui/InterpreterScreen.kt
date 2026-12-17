@@ -355,12 +355,19 @@ fun InterpreterScreen(onBack: () -> Unit) {
                 m.errorMessage?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
                 // 소리 선택: 외부(마이크) / 내부(다른 앱 소리)
                 Row(Modifier.padding(bottom = 10.dp).clip(RoundedCornerShape(50)).background(Color.White).padding(3.dp)) {
-                    listOf(false to "🎤 외부 소리", true to "📱 내부 소리").forEach { (internal, label) ->
+                    listOf(false to "Ex", true to "In").forEach { (internal, label) ->
                         val sel = m.internalMode == internal
-                        Text(label, fontSize = 13.sp, color = if (sel) Color.White else Color(0xFF3A3A3C),
-                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
+                        val fg = if (sel) Color.White else Color(0xFF3A3A3C)
+                        Row(
+                            Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
                                 .clickable(enabled = !m.isRunning) { m.internalMode = internal }
-                                .padding(horizontal = 14.dp, vertical = 6.dp))
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = fg)
+                            Icon(if (internal) Icons.Filled.SpeakerPhone else Icons.AutoMirrored.Filled.VolumeUp, null,
+                                tint = fg, modifier = Modifier.padding(start = 4.dp).size(18.dp))
+                        }
                     }
                 }
                 if (m.internalMode && !m.isRunning) {
@@ -381,10 +388,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
                         Color.White, if (m.speakOut) MColors.purple else MColors.secondaryText,
                         onClick = { m.speakOut = !m.speakOut; if (!m.speakOut) Speaker.stop() },
                     )
-                    CircleIcon(
-                        if (m.isRunning) Icons.Filled.Pause else Icons.Filled.Mic, 52,
-                        if (m.isRunning) Color(0xFFFF3B30) else MColors.purple, Color.White, onClick = { startStop() },
-                    )
+                    TranslateButton(running = m.isRunning, onClick = { startStop() })
                     Box {
                         CircleIcon(Icons.Filled.MoreHoriz, 38, Color.White, MColors.purple, onClick = { menuOpen = true })
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -435,7 +439,8 @@ private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
                 val current = index == lines.size - 1
                 val text = if (original) line.original else line.translated
                 if (text.isNotBlank()) {
-                    val speaking = original && Speaker.speakingId == line.id
+                    // 읽고 있는 줄: 원문과 번역 모두 파란색, 다 읽으면 원래 색으로
+                    val speaking = Speaker.speakingId == line.id
                     val prefix = if (!original && line.skipped) "⏭ " else if (!original && line.aiLate) "✨ " else ""
                     Text(
                         prefix + text,
@@ -451,5 +456,49 @@ private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
                 }
             }
         }
+    }
+}
+
+/** "A 文" 말풍선 두 개 + 아래 "번역" 글자 버튼 (통역 중에는 빨간색 "멈춤") */
+@Composable
+fun TranslateButton(running: Boolean, onClick: () -> Unit) {
+    val color = if (running) Color(0xFFFF3B30) else Color(0xFF1C1C1E)
+    Column(
+        Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(width = 58.dp, height = 44.dp)) {
+            Bubble("A", color, tailLeft = true, modifier = Modifier.align(Alignment.TopStart))
+            Bubble("文", color, tailLeft = false, modifier = Modifier.align(Alignment.BottomEnd))
+        }
+        Text(if (running) "멈춤" else "번역", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = color,
+            modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
+@Composable
+private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modifier) {
+    Box(modifier.size(width = 32.dp, height = 32.dp)) {
+        androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+            val r = 7.dp.toPx()
+            val h = size.height * 0.80f
+            // 말풍선 몸통 (흰 테두리로 겹친 부분을 나눔)
+            drawRoundRect(Color.White, size = androidx.compose.ui.geometry.Size(size.width, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r + 2f))
+            drawRoundRect(color, topLeft = androidx.compose.ui.geometry.Offset(2f, 2f),
+                size = androidx.compose.ui.geometry.Size(size.width - 4f, h - 4f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r))
+            // 꼬리
+            val p = androidx.compose.ui.graphics.Path()
+            if (tailLeft) {
+                p.moveTo(size.width * 0.18f, h - 3f); p.lineTo(size.width * 0.16f, size.height); p.lineTo(size.width * 0.42f, h - 3f)
+            } else {
+                p.moveTo(size.width * 0.58f, h - 3f); p.lineTo(size.width * 0.84f, size.height); p.lineTo(size.width * 0.82f, h - 3f)
+            }
+            p.close()
+            drawPath(p, color)
+        }
+        Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 3.dp))
     }
 }
