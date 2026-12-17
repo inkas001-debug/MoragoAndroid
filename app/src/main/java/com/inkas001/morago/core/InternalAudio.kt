@@ -237,7 +237,10 @@ private fun OverlayPanel(onDrag: (Float, Float) -> Unit, onClose: () -> Unit, on
     val lines = InterpreterModel.lines
     val large = InternalAudio.overlayLarge
     val show = if (large) 4 else 2
-    val recent = lines.filter { it.original.isNotBlank() }.takeLast(show)
+    // 소리로 다 읽은 줄(원문·번역)은 창에서 빼고, 읽는 중인 줄은 파란색. 읽기를 끈 경우에는 최근 줄을 그대로 보여 줌
+    val visible = lines.filter { it.original.isNotBlank() }
+    val recent = (if (InterpreterModel.speakOut) visible.filter { !it.spoken && !it.skipped } else visible).takeLast(show)
+    val blue = Color(0xFF6FB6FF)
     Column(
         Modifier.padding(horizontal = 10.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
             .background(Color(0xEE1C1C1E)),
@@ -259,17 +262,20 @@ private fun OverlayPanel(onDrag: (Float, Float) -> Unit, onClose: () -> Unit, on
                 modifier = Modifier.size(30.dp).clickable { onClose() }.padding(6.dp))
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-            if (recent.isEmpty()) Text("소리를 기다리는 중…", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+            if (recent.isEmpty()) Text(if (InterpreterModel.preparing) "음성인식 준비 중…" else "듣는 중…",
+                color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
             recent.forEachIndexed { i, l ->
                 val current = i == recent.size - 1
-                Text(l.original, color = if (current) Color.White else Color.White.copy(alpha = 0.55f),
+                val speaking = Speaker.speakingId == l.id
+                Text(l.original, color = if (speaking) blue else if (current) Color.White else Color.White.copy(alpha = 0.55f),
                     fontSize = if (current) 15.sp else 12.sp, maxLines = if (large) 3 else 2)
             }
         }
         Column(Modifier.fillMaxWidth().background(Color(0xFF3B2A5C)).padding(horizontal = 12.dp, vertical = 6.dp)) {
             recent.forEachIndexed { i, l ->
                 val current = i == recent.size - 1
-                if (l.translated.isNotBlank()) Text(l.translated, color = if (current) Color.White else Color.White.copy(alpha = 0.6f),
+                val speaking = Speaker.speakingId == l.id
+                if (l.translated.isNotBlank()) Text(l.translated, color = if (speaking) blue else if (current) Color.White else Color.White.copy(alpha = 0.6f),
                     fontSize = if (current) 17.sp else 13.sp, fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
                     maxLines = if (large) 3 else 2)
             }

@@ -21,6 +21,9 @@ object Speaker {
     var speakingId by mutableStateOf<String?>(null); private set
     val isSpeaking: Boolean get() = speakingId != null || active
 
+    /** 줄 하나를 다 읽었을 때 (그 줄의 id) */
+    var onItemDone: ((String) -> Unit)? = null
+
     /** 읽기가 시작/끝날 때 (듣기 멈춤용) */
     var onSpeakingChanged: ((Boolean) -> Unit)? = null
 
@@ -119,6 +122,7 @@ object Speaker {
     }
 
     private fun finished() {
+        speakingId?.let { id -> onItemDone?.invoke(id) }
         if (queue.isNotEmpty()) next() else {
             active = false
             speakingId = null

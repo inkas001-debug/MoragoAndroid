@@ -57,6 +57,8 @@ data class Line(
     val final: Boolean = false,
     val skipped: Boolean = false,
     val aiLate: Boolean = false,
+    /** 소리로 다 읽음 */
+    val spoken: Boolean = false,
 )
 
 object InterpreterModel {
@@ -155,6 +157,7 @@ object InterpreterModel {
         Speaker.onSpeakingChanged = { speaking ->
             if (pause && isRunning) { if (speaking) hearing?.pause() else hearing?.resume() }
         }
+        Speaker.onItemDone = { id -> update(id) { it.copy(spoken = true) } }
         h.start()
         preparing = false
         engineLabel = h.label + if (pause) " · 읽는 동안 듣기 멈춤" else ""
@@ -167,6 +170,7 @@ object InterpreterModel {
         hearing = null
         Speaker.stop()
         Speaker.onSpeakingChanged = null
+        Speaker.onItemDone = null
         partialJob?.cancel()
         isRunning = false
         preparing = false
@@ -195,7 +199,7 @@ object InterpreterModel {
         lines[i] = lines[i].copy(original = text)
         // 0.4초마다 미리 번역 (언어팩이 있을 때만, 무료)
         val now = System.currentTimeMillis()
-        if (now - lastPartialAt < 400) return
+        if (now - lastPartialAt < 250) return
         lastPartialAt = now
         val id = lines[i].id
         partialJob?.cancel()
@@ -462,25 +466,25 @@ private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
 /** "A 文" 말풍선 두 개 + 아래 "번역" 글자 버튼 (통역 중에는 빨간색 "멈춤") */
 @Composable
 fun TranslateButton(running: Boolean, onClick: () -> Unit) {
-    val color = MColors.purple
+    val color = if (running) Color(0xFFFF3B30) else MColors.purple
     Column(
         Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // 옆의 둥근 아이콘(38dp)과 비슷한 크기
-        Box(Modifier.size(width = 40.dp, height = 30.dp)) {
+        Box(Modifier.size(width = 34.dp, height = 26.dp)) {
             Bubble("A", color, tailLeft = true, modifier = Modifier.align(Alignment.TopStart))
             Bubble("文", color, tailLeft = false, modifier = Modifier.align(Alignment.BottomEnd))
         }
-        Text(if (running) "멈춤" else "번역", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
+        Text(if (running) "멈춤" else "번역", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = color)
     }
 }
 
 @Composable
 private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modifier) {
-    Box(modifier.size(width = 22.dp, height = 22.dp)) {
+    Box(modifier.size(width = 19.dp, height = 19.dp)) {
         androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
-            val r = 5.dp.toPx()
+            val r = 4.dp.toPx()
             val h = size.height * 0.80f
             // 말풍선 몸통 (흰 테두리로 겹친 부분을 나눔)
             drawRoundRect(Color.White, size = androidx.compose.ui.geometry.Size(size.width, h),
@@ -498,7 +502,7 @@ private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modi
             p.close()
             drawPath(p, color)
         }
-        Text(text, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp,
+        Text(text, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, lineHeight = 10.sp,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 2.dp))
     }
 }
