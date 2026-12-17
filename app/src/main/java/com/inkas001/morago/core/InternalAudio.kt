@@ -34,7 +34,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.CloseFullscreen
-import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -252,8 +253,13 @@ private fun OverlayPanel(
 ) {
     val lines = InterpreterModel.lines
     // 소리로 다 읽은 줄(원문·번역)은 창에서 빼고, 읽는 중인 줄은 파란색. 읽기를 끈 경우에는 최근 줄을 그대로 보여 줌
+    // 다 읽은 줄은 3초 더 보여 준 뒤 지움
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(500); now = System.currentTimeMillis() } }
     val visible = lines.filter { it.original.isNotBlank() }
-    val recent = (if (InterpreterModel.speakOut) visible.filter { !it.spoken && !it.skipped } else visible).takeLast(6)
+    val recent = (if (InterpreterModel.speakOut)
+        visible.filter { !it.skipped && (!it.spoken || now - it.spokenAt < 3000) } else visible).takeLast(6)
+    val context = androidx.compose.ui.platform.LocalContext.current
     val blue = Color(0xFF6FB6FF)
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Color(0xEE1C1C1E))) {
         Column(Modifier.fillMaxSize()) {
@@ -266,8 +272,28 @@ private fun OverlayPanel(
                 Icon(Icons.Filled.DragIndicator, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
                 Text(" ${AppSettings.theirLang.name} → ${AppSettings.myLang.name}", color = Color.White.copy(alpha = 0.7f),
                     fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                Icon(Icons.Filled.Home, "앱 열기", tint = Color.White,
-                    modifier = Modifier.size(30.dp).clickable { onOpenApp() }.padding(6.dp))
+                // AI 켜기/끄기
+                val aiOn = AppSettings.aiRefine
+                Text("✨AI", fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    color = if (aiOn) Color.White else Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(horizontal = 2.dp).clip(RoundedCornerShape(50))
+                        .background(if (aiOn) Color(0xFF8E44EC) else Color.White.copy(alpha = 0.12f))
+                        .clickable {
+                            when {
+                                aiOn -> AppSettings.updateAiRefine(false)
+                                !AppSettings.hasKey(AppSettings.refineEngine) -> android.widget.Toast.makeText(context,
+                                    "설정 → AI 번역에서 API 키를 넣어 주세요", android.widget.Toast.LENGTH_SHORT).show()
+                                else -> AppSettings.updateAiRefine(true)
+                            }
+                        }.padding(horizontal = 8.dp, vertical = 3.dp))
+                // 번역 읽기(스피커) 켜기/끄기
+                val speak = InterpreterModel.speakOut
+                Icon(if (speak) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, "읽기",
+                    tint = if (speak) Color.White else Color.White.copy(alpha = 0.5f),
+                    modifier = Modifier.size(30.dp).clickable {
+                        InterpreterModel.speakOut = !speak
+                        if (speak) Speaker.stop()
+                    }.padding(6.dp))
                 Icon(Icons.Filled.Close, "끄기", tint = Color.White,
                     modifier = Modifier.size(30.dp).clickable { onClose() }.padding(6.dp))
             }

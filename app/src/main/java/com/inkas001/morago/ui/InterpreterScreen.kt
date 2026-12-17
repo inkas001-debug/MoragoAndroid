@@ -59,6 +59,8 @@ data class Line(
     val aiLate: Boolean = false,
     /** 소리로 다 읽음 */
     val spoken: Boolean = false,
+    /** 다 읽은 시각 (자막 창에서 조금 더 보여 준 뒤 지움) */
+    val spokenAt: Long = 0L,
 )
 
 object InterpreterModel {
@@ -157,7 +159,7 @@ object InterpreterModel {
         Speaker.onSpeakingChanged = { speaking ->
             if (pause && isRunning) { if (speaking) hearing?.pause() else hearing?.resume() }
         }
-        Speaker.onItemDone = { id -> update(id) { it.copy(spoken = true) } }
+        Speaker.onItemDone = { id -> update(id) { it.copy(spoken = true, spokenAt = System.currentTimeMillis()) } }
         h.start()
         preparing = false
         engineLabel = h.label + if (pause) " · 읽는 동안 듣기 멈춤" else ""
