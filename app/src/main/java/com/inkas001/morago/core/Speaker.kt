@@ -16,6 +16,8 @@ object Speaker {
     private var tts: TextToSpeech? = null
     private val main = Handler(Looper.getMainLooper())
     var ready by mutableStateOf(false); private set
+    /** 읽기 문제 안내 (예: 한국어 음성 데이터 없음) */
+    var problem by mutableStateOf<String?>(null)
 
     /** 지금 읽고 있는 줄의 id (화면에서 파란색 표시) */
     var speakingId by mutableStateOf<String?>(null); private set
@@ -53,7 +55,21 @@ object Speaker {
         if (tts != null) return
         appContext = context.applicationContext
         enginePkg = AppSettings.ttsEngine
-        val listener = TextToSpeech.OnInitListener { status -> ready = status == TextToSpeech.SUCCESS }
+        val listener = TextToSpeech.OnInitListener { status ->
+            ready = status == TextToSpeech.SUCCESS
+            // 항상 미디어 소리(스피커/이어폰)로 읽기: 음성인식이 통화 모드로 바꿔도 작은 수화기 소리로 가지 않게
+            tts?.setAudioAttributes(
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build())
+            if (!ready && enginePkg != null) {
+                // 고른 엔진이 안 되면 폰 기본 엔진으로
+                problem = "고른 음성 엔진을 쓸 수 없어 기본 엔진으로 바꿉니다"
+                AppSettings.updateTtsEngine(null)
+                main.post { switchEngine(null) }
+            }
+        }
         tts = (if (enginePkg != null) TextToSpeech(context.applicationContext, listener, enginePkg)
                else TextToSpeech(context.applicationContext, listener)).also { t ->
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -129,9 +145,19 @@ object Speaker {
 
     private fun applyVoice(t: TextToSpeech, lang: Lang, rate: Float) {
         val chosen = AppSettings.voiceName(lang.id)?.let { name -> voices(lang).firstOrNull { it.name == name } }
-        if (chosen != null) t.voice = chosen else t.language = lang.javaLocale
+        var ok = false
+        if (chosen != null) ok = try { t.setVoice(chosen) == TextToSpeech.SUCCESS } catch (e: Exception) { false }
+        if (!ok) {
+            val r = t.setLanguage(lang.javaLocale)
+            if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
+                // 이 언어 목소리가 없으면 그 언어의 아무 목소리라도
+                val any = voices(lang).firstOrNull()
+                if (any != null) t.voice = any
+                else problem = "${lang.name} 음성 데이터가 없어 읽지 못했습니다. 폰 설정 → 텍스트 음성 변환에서 ${lang.name} 음성을 내려받으세요."
+            } else problem = null
+        } else problem = null
         t.setSpeechRate(rate)
-        t.setPitch(AppSettings.speechPitch)
+        t.setPitch(1f)
     }
 
     /** 하나만 바로 읽기 (앞에 읽던 것은 멈춤) */

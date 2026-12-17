@@ -277,7 +277,7 @@ fun SmartTalkScreen(onBack: () -> Unit) {
                 onDelete = { m.deleteSelected() })
             else -> Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                m.errorMessage?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
+                (m.errorMessage ?: Speaker.problem)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
                 MicButton(Lang.find(AppSettings.smartTheirLangId).name, Color.Black, Color.White, Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
                     withMic { m.toggle(context) }
                 }

@@ -356,7 +356,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
         // 아래쪽 버튼
         AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                m.errorMessage?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+                (m.errorMessage ?: Speaker.problem)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
                 // 소리 선택: 외부(마이크) / 내부(다른 앱 소리)
                 Row(Modifier.padding(bottom = 10.dp).clip(RoundedCornerShape(50)).background(Color.White).padding(3.dp)) {
                     listOf(false to "Ex", true to "In").forEach { (internal, label) ->

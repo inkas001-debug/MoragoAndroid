@@ -122,7 +122,7 @@ object ConversationModel {
 
     fun speak(m: ConvMessage) {
         if (m.translated.startsWith("⚠️") || m.translated == "번역 중…") return
-        if (speakingId == m.id) { Speaker.stop(); speakingId = null; return }
+        if (speakingId == m.id && Speaker.speakingId == m.id) { Speaker.stop(); speakingId = null; return }
         speakingId = m.id
         Speaker.speak(m.translated, Lang.find(m.toId), id = m.id)
     }
@@ -222,7 +222,7 @@ fun ConversationScreen(onBack: () -> Unit) {
                 onAll = { if (m.selected.size == m.messages.size) m.selected.clear() else { m.selected.clear(); m.selected.addAll(m.messages.map { it.id }) } },
                 onDelete = { m.deleteSelected() })
             else -> Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                m.errorMessage?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
+                (m.errorMessage ?: Speaker.problem)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
                 Row(Modifier.widthIn(max = 600.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MicButton(Lang.find(AppSettings.convTheirLangId).name, Color.White, Color(0xFF1C1C1E), Modifier.weight(1f)) {
                         withMic { m.toggle(context, mine = false) }
