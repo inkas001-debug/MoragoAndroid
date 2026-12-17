@@ -462,25 +462,25 @@ private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
 /** "A 文" 말풍선 두 개 + 아래 "번역" 글자 버튼 (통역 중에는 빨간색 "멈춤") */
 @Composable
 fun TranslateButton(running: Boolean, onClick: () -> Unit) {
-    val color = if (running) Color(0xFFFF3B30) else Color(0xFF1C1C1E)
+    val color = MColors.purple
     Column(
-        Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 4.dp),
+        Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(width = 58.dp, height = 44.dp)) {
+        // 옆의 둥근 아이콘(38dp)과 비슷한 크기
+        Box(Modifier.size(width = 40.dp, height = 30.dp)) {
             Bubble("A", color, tailLeft = true, modifier = Modifier.align(Alignment.TopStart))
             Bubble("文", color, tailLeft = false, modifier = Modifier.align(Alignment.BottomEnd))
         }
-        Text(if (running) "멈춤" else "번역", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = color,
-            modifier = Modifier.padding(top = 2.dp))
+        Text(if (running) "멈춤" else "번역", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = color)
     }
 }
 
 @Composable
 private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modifier) {
-    Box(modifier.size(width = 32.dp, height = 32.dp)) {
+    Box(modifier.size(width = 22.dp, height = 22.dp)) {
         androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
-            val r = 7.dp.toPx()
+            val r = 5.dp.toPx()
             val h = size.height * 0.80f
             // 말풍선 몸통 (흰 테두리로 겹친 부분을 나눔)
             drawRoundRect(Color.White, size = androidx.compose.ui.geometry.Size(size.width, h),
@@ -498,7 +498,7 @@ private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modi
             p.close()
             drawPath(p, color)
         }
-        Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 3.dp))
+        Text(text, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, lineHeight = 12.sp,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 2.dp))
     }
 }
