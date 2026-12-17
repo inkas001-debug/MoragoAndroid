@@ -401,13 +401,18 @@ fun InterpreterScreen(onBack: () -> Unit) {
             ) {
                 IconButton(onClick = { m.stop(); onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBackIos, "뒤로") }
                 Spacer(Modifier.weight(1f))
-                LangChip(AppSettings.theirLangId, { AppSettings.updateTheirLang(it); m.restartIfRunning(context) }, filled = false)
+                LangChip(AppSettings.theirLangId, {
+                    if (it != AppSettings.theirLangId) { AppSettings.updateTheirLang(it); m.clear(); m.restartIfRunning(context) }
+                }, filled = false)
                 IconButton(onClick = {
                     val t = AppSettings.theirLangId
                     AppSettings.updateTheirLang(AppSettings.myLangId); AppSettings.updateMyLang(t)
+                    m.clear()
                     m.restartIfRunning(context)
                 }) { Icon(Icons.Filled.SwapHoriz, "바꾸기", tint = MColors.purple) }
-                LangChip(AppSettings.myLangId, { AppSettings.updateMyLang(it) }, filled = false)
+                LangChip(AppSettings.myLangId, {
+                    if (it != AppSettings.myLangId) { AppSettings.updateMyLang(it); m.clear() }
+                }, filled = false)
                 Spacer(Modifier.weight(1f))
                 AIChip()
             }
@@ -489,7 +494,7 @@ private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
     Box(modifier) {
         if (lines.isEmpty()) {
             Text(
-                if (original) "${AppSettings.theirLang.name} 자막" else "${AppSettings.myLang.name} 번역",
+                if (original) AppSettings.theirLang.name else AppSettings.myLang.name,
                 color = MColors.secondaryText, fontSize = 15.sp, modifier = Modifier.align(Alignment.Center),
             )
         }
@@ -532,17 +537,17 @@ fun TranslateButton(running: Boolean, onClick: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // 옆의 둥근 아이콘(38dp)과 비슷한 크기
-        Box(Modifier.size(width = 34.dp, height = 26.dp)) {
+        Box(Modifier.size(width = 30.dp, height = 23.dp)) {
             Bubble("A", color, tailLeft = true, modifier = Modifier.align(Alignment.TopStart))
             Bubble("文", color, tailLeft = false, modifier = Modifier.align(Alignment.BottomEnd))
         }
-        Text(if (running) "멈춤" else "번역", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = color)
+        Text(if (running) "멈춤" else "번역", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color)
     }
 }
 
 @Composable
 private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modifier) {
-    Box(modifier.size(width = 19.dp, height = 19.dp)) {
+    Box(modifier.size(width = 17.dp, height = 17.dp)) {
         androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
             val r = 4.dp.toPx()
             val h = size.height * 0.80f
@@ -562,7 +567,7 @@ private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modi
             p.close()
             drawPath(p, color)
         }
-        Text(text, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, lineHeight = 10.sp,
+        Text(text, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold, lineHeight = 9.sp,
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 2.dp))
     }
 }
