@@ -87,7 +87,10 @@ object Speaker {
     fun voices(lang: Lang): List<Voice> {
         val all = try { tts?.voices?.toList() } catch (e: Exception) { null } ?: return emptyList()
         val code = lang.javaLocale.language
-        return all.filter { it.locale.language == code && !it.features.contains("notInstalled") }
+        // 중국어(보통화) 목소리는 "cmn" 으로 표시되기도 함
+        val codes = if (code == "zh") setOf("zh", "cmn") else setOf(code)
+        return all.filter { it.locale.language in codes && !it.features.contains("notInstalled") &&
+            !(code == "zh" && (it.locale.country == "HK" || it.name.contains("yue"))) }
             .sortedWith(compareBy<Voice>({ it.isNetworkConnectionRequired }, { -it.quality }, { it.name }))
     }
 

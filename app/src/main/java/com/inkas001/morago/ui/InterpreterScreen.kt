@@ -172,12 +172,13 @@ object InterpreterModel {
         Speaker.onSpeakingChanged = null
         Speaker.onItemDone = null
         partialJob?.cancel()
+        partialBusy = false; partialPending = null; committed = 0
         isRunning = false
         preparing = false
         // 끝나지 않은 줄 정리
         val i = lines.indexOfLast { !it.final }
         if (i >= 0) {
-            if (lines[i].original.isBlank()) lines.removeAt(i) else final(lines[i].original)
+            if (lines[i].original.isBlank()) lines.removeAt(i) else finalize(lines[i].original)
         }
     }
 
@@ -194,22 +195,79 @@ object InterpreterModel {
         return lines.size - 1
     }
 
+    /** 지금 인식 구간에서 이미 줄로 확정한 글자 수 (긴 말이 끝나지 않을 때 문장 단위로 끊기) */
+    private var committed = 0
+    private var partialBusy = false
+    private var partialPending: Pair<String, String>? = null
+
+    /** 문장이 끝난 곳(. ? ! 。 등) 또는 너무 길면 단어 사이에서 끊을 위치 */
+    private fun cutPoint(s: String): Int {
+        val cjk = their.id == "ja" || their.id == "zh"
+        var cut = -1
+        for (i in s.indices) {
+            val c = s[i]
+            val end = c in ".?!。？！"
+            if (end && (cjk || i == s.length - 1 || s.getOrNull(i + 1) == ' ')) {
+                // 마지막 글자의 마침표는 아직 바뀔 수 있으니 다음 글자가 올 때까지 기다림
+                if (i < s.length - 1) cut = i + 1
+            }
+        }
+        if (cut > 0) return cut
+        // 마침표가 없는 엔진(Vosk 등): 너무 길면 단어 사이에서 끊기
+        val limit = if (cjk) 45 else 110
+        if (s.length > limit) {
+            val sp = s.lastIndexOf(' ', s.length - 15)
+            return if (sp > limit / 2) sp + 1 else if (cjk) s.length - 10 else -1
+        }
+        return -1
+    }
+
     private fun partial(text: String) {
+        if (text.length < committed) committed = 0   // 인식기가 앞부분을 고쳤으면 처음부터
+        var rest = text.substring(committed)
+        // 끝난 문장은 바로 한 줄로 확정해서 번역·읽기 (말이 계속 이어져도 멈추지 않게)
+        while (true) {
+            val cut = cutPoint(rest)
+            if (cut <= 0) break
+            val sentence = rest.substring(0, cut).trim()
+            if (sentence.isNotEmpty()) finalize(sentence)
+            committed += cut
+            rest = rest.substring(cut)
+        }
+        val live = rest.trim()
+        if (live.isEmpty()) return
         val i = liveIndex()
-        lines[i] = lines[i].copy(original = text)
-        // 0.4초마다 미리 번역 (언어팩이 있을 때만, 무료)
+        lines[i] = lines[i].copy(original = live)
         val now = System.currentTimeMillis()
         if (now - lastPartialAt < 250) return
         lastPartialAt = now
-        val id = lines[i].id
-        partialJob?.cancel()
+        translatePartial(lines[i].id, live)
+    }
+
+    /** 미리 번역: 앞의 번역이 끝나기 전에는 취소하지 않고, 끝나면 가장 최신 글자로 다시 번역 */
+    private fun translatePartial(id: String, text: String) {
+        if (partialBusy) { partialPending = id to text; return }
+        partialBusy = true
         partialJob = appScope.launch {
-            val t = try { MlTranslate.translate(text, their, my) } catch (e: Exception) { null } ?: return@launch
-            update(id) { if (!it.final) it.copy(translated = t) else it }
+            val t = try { MlTranslate.translate(text, their, my) } catch (e: Exception) { null }
+            if (t != null) update(id) { if (!it.final) it.copy(translated = t) else it }
+            partialBusy = false
+            partialPending?.let { (pid, ptext) -> partialPending = null; translatePartial(pid, ptext) }
         }
     }
 
+    /** 인식기가 문장(구간)을 끝냈을 때: 아직 줄로 만들지 않은 나머지만 확정 */
     private fun final(text: String) {
+        val rest = if (text.length >= committed) text.substring(committed).trim() else text.trim()
+        committed = 0
+        if (rest.isNotEmpty()) finalize(rest)
+        else {
+            val i = lines.indexOfLast { !it.final }
+            if (i >= 0 && lines[i].original.isBlank()) lines.removeAt(i)
+        }
+    }
+
+    private fun finalize(text: String) {
         partialJob?.cancel()
         val i = liveIndex()
         val line = lines[i].copy(original = text, final = true)
