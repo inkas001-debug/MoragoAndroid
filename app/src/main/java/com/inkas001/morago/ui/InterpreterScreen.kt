@@ -421,7 +421,6 @@ fun InterpreterScreen(onBack: () -> Unit) {
                     if (it != AppSettings.myLangId) { AppSettings.updateMyLang(it); m.clear() }
                 }, filled = false)
                 Spacer(Modifier.weight(1f))
-                SourceToggle()
                 AIChip()
             }
         }
@@ -467,6 +466,8 @@ fun InterpreterScreen(onBack: () -> Unit) {
                             })
                         }
                     }
+                    // 소리 선택 (⋯ 옆)
+                    SourceToggle()
                 }
             }
         }
