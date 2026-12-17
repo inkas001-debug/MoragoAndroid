@@ -72,6 +72,7 @@ object AppSettings {
         chatApp = enumValue(prefs.getString("chatApp", null), ChatApp.GEMINI)
         loadMore()
         setupDone = prefs.getBoolean("setupDone", false)
+        floatingWindow = prefs.getBoolean("floatingWindow", false)
     }
 
     private inline fun <reified T : Enum<T>> enumValue(name: String?, fallback: T): T =
@@ -87,6 +88,9 @@ object AppSettings {
     fun updateSpeechPitch(v: Float) { speechPitch = v; prefs.edit().putFloat("speechPitch", v).apply() }
     fun updateVoiceLang(id: String) { voiceLangId = id; prefs.edit().putString("voiceLang", id).apply() }
     var setupDone by mutableStateOf(false); private set
+    /** 내부 소리 통역 때 다른 앱 위에 작은 자막 창 띄우기 */
+    var floatingWindow by mutableStateOf(false); private set
+    fun updateFloatingWindow(on: Boolean) { floatingWindow = on; prefs.edit().putBoolean("floatingWindow", on).apply() }
     fun markSetupDone() { setupDone = true; prefs.edit().putBoolean("setupDone", true).apply() }
 
     fun updateSpeechEngine(e: SpeechEngine) { speechEngine = e; prefs.edit().putString("speechEngine2", e.name).apply() }

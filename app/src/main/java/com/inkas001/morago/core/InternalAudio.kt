@@ -184,6 +184,7 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     private fun showOverlay() {
+        if (!AppSettings.floatingWindow) return
         if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val params = WindowManager.LayoutParams(

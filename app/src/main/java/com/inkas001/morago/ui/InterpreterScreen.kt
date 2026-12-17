@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -274,7 +275,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun startInternal() {
         if (Build.VERSION.SDK_INT < 29) { toast(context, "내부 소리 통역은 안드로이드 10 이상에서 됩니다"); return }
-        if (!Settings.canDrawOverlays(context)) {
+        if (AppSettings.floatingWindow && !Settings.canDrawOverlays(context)) {
             toast(context, "'다른 앱 위에 표시'를 허용한 뒤 다시 눌러 주세요")
             context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -362,8 +363,16 @@ fun InterpreterScreen(onBack: () -> Unit) {
                                 .padding(horizontal = 14.dp, vertical = 6.dp))
                     }
                 }
-                if (m.internalMode && !m.isRunning) Text("유튜브 등 다른 앱의 소리를 듣고, 다른 앱 위에 자막 창을 띄웁니다.",
-                    color = MColors.secondaryText, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
+                if (m.internalMode && !m.isRunning) {
+                    Text("유튜브 등 다른 앱의 소리를 이 화면에서 바로 번역합니다.\n같이 보려면 화면 분할(유튜브 위 · Morago 아래)을 쓰세요.",
+                        color = MColors.secondaryText, fontSize = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(bottom = 4.dp, start = 16.dp, end = 16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                        Text("다른 앱 위에 작은 자막 창 띄우기", fontSize = 12.sp, color = Color(0xFF3A3A3C))
+                        Switch(checked = AppSettings.floatingWindow, onCheckedChange = { AppSettings.updateFloatingWindow(it) },
+                            modifier = Modifier.padding(start = 6.dp).scale(0.8f))
+                    }
+                }
                 if (m.isRunning && m.engineLabel.isNotEmpty()) Text(m.engineLabel, color = MColors.secondaryText, fontSize = 11.sp,
                     modifier = Modifier.padding(bottom = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(26.dp)) {
