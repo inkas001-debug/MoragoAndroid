@@ -447,14 +447,14 @@ fun InterpreterScreen(onBack: () -> Unit) {
         val landscape = maxWidth > maxHeight
         if (landscape) {
             Row(Modifier.fillMaxSize()) {
-                Pane(original = true, modifier = Modifier.weight(1f).fillMaxHeight().background(Color.White), topPad = controlsVisible)
+                Pane(original = true, modifier = Modifier.weight(1f).fillMaxHeight().background(Color.White), topPad = true)
                 Box(Modifier.width(3.dp).fillMaxHeight().background(
                     Brush.verticalGradient(listOf(Color.Transparent, MColors.purple.copy(alpha = 0.5f), Color.Transparent))))
-                Pane(original = false, modifier = Modifier.weight(1f).fillMaxHeight(), topPad = controlsVisible)
+                Pane(original = false, modifier = Modifier.weight(1f).fillMaxHeight(), topPad = true)
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                Pane(original = true, modifier = Modifier.fillMaxWidth().weight(0.47f).background(Color.White), topPad = controlsVisible)
+                Pane(original = true, modifier = Modifier.fillMaxWidth().weight(0.47f).background(Color.White), topPad = true)
                 Box(Modifier.fillMaxWidth().height(3.dp).background(
                     Brush.horizontalGradient(listOf(Color.Transparent, MColors.purple.copy(alpha = 0.5f), Color.Transparent))))
                 Pane(original = false, modifier = Modifier.fillMaxWidth().weight(0.53f), topPad = false)
@@ -549,15 +549,18 @@ fun InterpreterScreen(onBack: () -> Unit) {
 
 @Composable
 private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
+    // 위쪽 막대(상태 표시줄 + 언어 막대) 아래부터 글자가 보이게
+    val barTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 62.dp
+    val top = if (topPad) barTop else 14.dp
     if (TypeInput.open) {
-        if (original) InputBox(modifier) else PreviewBox(modifier)
+        if (original) InputBox(modifier, top) else PreviewBox(modifier, top)
         return
     }
-    PaneLines(original, modifier)
+    PaneLines(original, modifier, top)
 }
 
 @Composable
-private fun PaneLines(original: Boolean, modifier: Modifier) {
+private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
     val m = InterpreterModel
     val state = rememberLazyListState()
     val lines = m.lines
@@ -574,7 +577,7 @@ private fun PaneLines(original: Boolean, modifier: Modifier) {
         LazyColumn(
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = if (original) 70.dp else 14.dp, bottom = if (original) 14.dp else 110.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top, bottom = if (original) 14.dp else 110.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(lines, key = { _, l -> l.id }) { index, line ->
@@ -728,7 +731,7 @@ object TypeInput {
 }
 
 @Composable
-private fun InputBox(modifier: Modifier) {
+private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
     val context = LocalContext.current
     val withMic = rememberWithMic { toast(context, "마이크 권한을 허용해 주세요") }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -753,7 +756,7 @@ private fun InputBox(modifier: Modifier) {
         delay(350)
         TypeInput.preview = try { MlTranslate.translate(t, AppSettings.theirLang, AppSettings.myLang) } catch (e: Exception) { TypeInput.preview }
     }
-    Column(modifier.padding(start = 18.dp, end = 18.dp, top = 64.dp, bottom = 8.dp)) {
+    Column(modifier.padding(start = 18.dp, end = 18.dp, top = top, bottom = 8.dp)) {
         Text(AppSettings.theirLang.name, fontSize = 13.sp, color = MColors.secondaryText)
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)) {
             androidx.compose.foundation.text.BasicTextField(
@@ -796,8 +799,8 @@ private fun InputBox(modifier: Modifier) {
 }
 
 @Composable
-private fun PreviewBox(modifier: Modifier) {
-    Column(modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+private fun PreviewBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
+    Column(modifier.padding(start = 18.dp, end = 18.dp, top = top, bottom = 14.dp)) {
         Text(AppSettings.myLang.name, fontSize = 13.sp, color = MColors.purple)
         Text(TypeInput.preview.ifBlank { " " }, fontSize = 21.sp, color = Color(0xFF1C1C1E),
             modifier = Modifier.padding(top = 4.dp).verticalScroll(rememberScrollState()))
