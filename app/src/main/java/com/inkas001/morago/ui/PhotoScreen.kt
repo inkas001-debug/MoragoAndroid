@@ -387,7 +387,7 @@ private fun CameraView() {
     }
 }
 
-private fun loadBitmap(context: Context, uri: Uri): Bitmap? = try {
+internal fun loadBitmap(context: Context, uri: Uri): Bitmap? = try {
     val bmp = if (Build.VERSION.SDK_INT >= 28) {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, _, _ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE

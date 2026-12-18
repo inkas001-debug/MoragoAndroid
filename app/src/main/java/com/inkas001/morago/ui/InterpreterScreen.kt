@@ -21,6 +21,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -270,6 +273,9 @@ object InterpreterModel {
         }
     }
 
+    /** 입력칸에서 넣은 문장을 한 줄로 추가 (번역·AI·읽기는 음성과 같음) */
+    fun addTyped(text: String) = finalize(text)
+
     private fun finalize(text: String) {
         partialJob?.cancel()
         val i = liveIndex()
@@ -366,6 +372,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
     }
 
     fun startStop() {
+        if (TypeInput.open) TypeInput.close()
         if (m.isRunning) m.stop()
         else if (m.internalMode) startInternal()
         else withMic { PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { m.start(context) } }
@@ -378,8 +385,13 @@ fun InterpreterScreen(onBack: () -> Unit) {
             .pointerInput(Unit) {
                 detectTapGestures { pos ->
                     val edge = size.height * 0.16f
-                    if (pos.y < edge || pos.y > size.height - edge) controlsVisible = true
-                    else if (m.isRunning) controlsVisible = false
+                    val inOriginal = if (size.width > size.height) pos.x < size.width / 2f else pos.y < size.height * 0.47f
+                    when {
+                        // 번역 중이 아닐 때 위(가로: 왼쪽) 칸을 누르면 입력칸 열기
+                        !m.isRunning && !TypeInput.open && inOriginal && pos.y > 60.dp.toPx() -> TypeInput.open = true
+                        pos.y < edge || pos.y > size.height - edge -> controlsVisible = true
+                        m.isRunning -> controlsVisible = false
+                    }
                 }
             },
     ) {
@@ -476,6 +488,15 @@ fun InterpreterScreen(onBack: () -> Unit) {
 
 @Composable
 private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
+    if (TypeInput.open) {
+        if (original) InputBox(modifier) else PreviewBox(modifier)
+        return
+    }
+    PaneLines(original, modifier)
+}
+
+@Composable
+private fun PaneLines(original: Boolean, modifier: Modifier) {
     val m = InterpreterModel
     val state = rememberLazyListState()
     val lines = m.lines
@@ -583,5 +604,120 @@ private fun SourceToggle() {
                     tint = fg, modifier = Modifier.padding(start = 2.dp).size(14.dp))
             }
         }
+    }
+}
+
+// MARK: - 입력칸 (번역 중이 아닐 때 위 칸을 누르면: 키보드 · 말로 입력 · 붙여넣기 · 글자 찍기)
+
+object TypeInput {
+    var open by mutableStateOf(false)
+    var text by mutableStateOf("")
+    var preview by mutableStateOf("")
+    var listening by mutableStateOf(false); private set
+    private var listener: SpeechListener? = null
+    private var before = ""
+
+    /** 🎤 한 문장을 말로 받아 입력칸에 채우기 */
+    fun toggleMic(context: Context) {
+        if (listening) { listener?.finishNow(); return }
+        val l = listener ?: SpeechListener(context.applicationContext).also { listener = it }
+        before = text.trimEnd()
+        val join: (String) -> String = { heard -> if (before.isEmpty()) heard else "$before $heard" }
+        l.onPartial = { text = join(it) }
+        l.onFinal = { text = join(it) }
+        l.onError = { toast(context, it) }
+        l.onEnd = { listening = false }
+        listening = true
+        Speaker.stop()
+        l.start(AppSettings.theirLang, continuous = false)
+    }
+
+    fun stopMic() { listener?.stop(); listening = false }
+
+    fun close() { stopMic(); open = false; text = ""; preview = "" }
+
+    /** ✓ 완료: 기록에 한 줄 추가하고 번역을 읽어 줌 */
+    fun commit() {
+        val t = text.trim()
+        stopMic()
+        if (t.isNotEmpty()) InterpreterModel.addTyped(t)
+        open = false; text = ""; preview = ""
+    }
+}
+
+@Composable
+private fun InputBox(modifier: Modifier) {
+    val context = LocalContext.current
+    val withMic = rememberWithMic { toast(context, "마이크 권한을 허용해 주세요") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var shotUri by remember { mutableStateOf<Uri?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = shotUri
+        if (ok && uri != null) appScope.launch {
+            val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { loadBitmap(context, uri) }
+            if (bmp == null) { toast(context, "사진을 읽지 못했습니다"); return@launch }
+            val blocks = try { TextScanner.scan(bmp, AppSettings.theirLang.id, sampleColors = false) } catch (e: Exception) { emptyList() }
+            val sep = if (AppSettings.theirLang.isCjk) "" else " "
+            val found = blocks.joinToString("\n") { it.text }.trim()
+            if (found.isEmpty()) toast(context, "글자를 찾지 못했습니다")
+            else TypeInput.text = listOf(TypeInput.text.trim(), found).filter { it.isNotEmpty() }.joinToString(sep.ifEmpty { "\n" })
+        }
+    }
+    LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: Exception) {} }
+    // 입력하는 동안 아래 칸에 실시간 번역
+    LaunchedEffect(TypeInput.text, AppSettings.theirLangId, AppSettings.myLangId) {
+        val t = TypeInput.text.trim()
+        if (t.isEmpty()) { TypeInput.preview = ""; return@LaunchedEffect }
+        delay(350)
+        TypeInput.preview = try { MlTranslate.translate(t, AppSettings.theirLang, AppSettings.myLang) } catch (e: Exception) { TypeInput.preview }
+    }
+    Column(modifier.padding(start = 18.dp, end = 18.dp, top = 64.dp, bottom = 8.dp)) {
+        Text(AppSettings.theirLang.name, fontSize = 13.sp, color = MColors.secondaryText)
+        Box(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = TypeInput.text,
+                onValueChange = { TypeInput.text = it },
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 21.sp, color = Color(0xFF1C1C1E)),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(MColors.purple),
+                modifier = Modifier.fillMaxSize().focusRequester(focus),
+            )
+            if (TypeInput.text.isEmpty()) {
+                Text(if (TypeInput.listening) "듣는 중…" else "${AppSettings.theirLang.name} 입력",
+                    fontSize = 21.sp, color = Color(0xFFC7C7CC))
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { TypeInput.close() }) { Icon(Icons.Filled.Close, "취소", tint = MColors.secondaryText) }
+            // 말로 입력
+            IconButton(onClick = { withMic { TypeInput.toggleMic(context) } }) {
+                Icon(if (TypeInput.listening) Icons.Filled.Stop else Icons.Filled.Mic, "말로 입력",
+                    tint = if (TypeInput.listening) Color(0xFFFF3B30) else MColors.purple)
+            }
+            IconButton(onClick = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                if (clip.isBlank()) toast(context, "붙여 넣을 글이 없습니다")
+                else TypeInput.text = (TypeInput.text.trimEnd() + " " + clip).trim()
+            }) { Icon(Icons.Filled.ContentPaste, "붙여넣기", tint = MColors.purple) }
+            IconButton(onClick = {
+                val dir = java.io.File(context.cacheDir, "shots").apply { mkdirs() }
+                val f = java.io.File(dir, "input.jpg")
+                val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", f)
+                shotUri = uri
+                camera.launch(uri)
+            }) { Icon(Icons.Filled.CameraAlt, "글자 찍기", tint = MColors.purple) }
+            Spacer(Modifier.weight(1f))
+            Button(onClick = { TypeInput.commit() }, enabled = TypeInput.text.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = MColors.purple)) { Text("✓ 완료") }
+        }
+    }
+}
+
+@Composable
+private fun PreviewBox(modifier: Modifier) {
+    Column(modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+        Text(AppSettings.myLang.name, fontSize = 13.sp, color = MColors.purple)
+        Text(TypeInput.preview.ifBlank { " " }, fontSize = 21.sp, color = Color(0xFF1C1C1E),
+            modifier = Modifier.padding(top = 4.dp).verticalScroll(rememberScrollState()))
     }
 }
