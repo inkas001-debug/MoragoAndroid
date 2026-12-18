@@ -132,6 +132,20 @@ object InterpreterModel {
         startJob = appScope.launch { startFrom(context, list, 0, internal = true) }
     }
 
+    /** 자막 창에서 ⇄: 소리 연결은 그대로 두고 언어만 바꿔 다시 듣기 */
+    fun swapLanguagesInternal(context: Context) {
+        val t = AppSettings.theirLangId
+        AppSettings.updateTheirLang(AppSettings.myLangId); AppSettings.updateMyLang(t)
+        clear()
+        if (!isRunning || !internalMode) return
+        hearing?.stop(); hearing = null
+        Speaker.stop()
+        val app = context.applicationContext
+        val list: List<() -> Hearing> = listOf({ MlKitPcmHearing() }, { VoskPcmHearing(app) })
+        startJob?.cancel()
+        startJob = appScope.launch { startFrom(context, list, 0, internal = true) }
+    }
+
     /** 알림·자막 창에서 꺼졌을 때 */
     fun stopFromService() { if (isRunning && internalMode) stop() }
 
@@ -438,6 +452,12 @@ fun InterpreterScreen(onBack: () -> Unit) {
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun startInternal() {
         if (Build.VERSION.SDK_INT < 29) { toast(context, "내부 소리 통역은 안드로이드 10 이상에서 됩니다"); return }
+        // 화면 분할이 아니면 유튜브로 가는 순간 화면이 가려지므로 자막 창을 자동으로 켬
+        val split = (context as? android.app.Activity)?.isInMultiWindowMode == true
+        if (!split && !AppSettings.floatingWindow) {
+            AppSettings.updateFloatingWindow(true)
+            toast(context, "화면 분할이 아니어서 '자막 창 띄우기'를 켰습니다")
+        }
         if (AppSettings.floatingWindow && !Settings.canDrawOverlays(context)) {
             toast(context, "'다른 앱 위에 표시'를 허용한 뒤 다시 눌러 주세요")
             context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))

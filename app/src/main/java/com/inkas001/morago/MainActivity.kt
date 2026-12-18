@@ -25,7 +25,14 @@ class MainActivity : ComponentActivity() {
         setContent { MoragoTheme { MoragoApp() } }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Morago 화면이 보이면 자막 창은 숨김
+        com.inkas001.morago.core.InternalAudio.setAppVisible(true)
+    }
+
     override fun onStop() {
+        com.inkas001.morago.core.InternalAudio.setAppVisible(false)
         super.onStop()
         // 앱을 닫거나 다른 앱으로 가면 마이크와 읽기를 모두 멈춤
         // 내부 소리 통역은 다른 앱 위에서 계속 돌아야 하므로 멈추지 않음

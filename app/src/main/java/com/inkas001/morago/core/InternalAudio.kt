@@ -31,6 +31,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.CloseFullscreen
@@ -82,6 +85,11 @@ object InternalAudio {
     var running by mutableStateOf(false)
     /** 입력칸 🎤용 짧은 내부 녹음이면 자막 창을 띄우지 않음 */
     @Volatile var forInput = false
+    /** 자막 창의 ⏸: 소리 연결은 유지한 채 듣기만 쉼 */
+    var paused by mutableStateOf(false)
+    /** Morago 화면이 보이는 동안 자막 창 숨기기 */
+    var overlayVisibility: ((Boolean) -> Unit)? = null
+    fun setAppVisible(visible: Boolean) { overlayVisibility?.invoke(!visible) }
     var overlayLarge by mutableStateOf(false)
 
     fun start(context: Context, resultCode: Int, data: Intent) {
@@ -182,7 +190,7 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             val buf = ByteArray(3200)   // 0.1초
             while (capturing) {
                 val n = r.read(buf, 0, buf.size)
-                if (n > 0) InternalAudio.sink?.invoke(buf, n)
+                if (n > 0 && !InternalAudio.paused) InternalAudio.sink?.invoke(buf, n)
             }
         }.also { it.start() }
     }
@@ -228,6 +236,9 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         lifecycleRegistry.currentState = Lifecycle.State.RESUMED
         wm.addView(view, params)
         overlay = view
+        InternalAudio.overlayVisibility = { show -> main.post { view.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE } }
+        // 지금 Morago 화면이 보이면 숨긴 채로 시작
+        view.visibility = android.view.View.GONE
     }
 
     override fun onDestroy() {
@@ -237,6 +248,8 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         record = null
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
+        InternalAudio.overlayVisibility = null
+        InternalAudio.paused = false
         overlay?.let { v -> try { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v) } catch (_: Exception) {} }
         overlay = null
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
@@ -273,8 +286,19 @@ private fun OverlayPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Filled.DragIndicator, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
-                Text(" ${AppSettings.theirLang.name} → ${AppSettings.myLang.name}", color = Color.White.copy(alpha = 0.7f),
-                    fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                // 언어 표시: 누르면 ⇄ 바꾸기
+                Text(" ${AppSettings.theirLang.name} ⇄ ${AppSettings.myLang.name}", color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f).clickable { InterpreterModel.swapLanguagesInternal(context) })
+                // ⏸ / ▶ 잠깐 멈춤
+                val paused = InternalAudio.paused
+                Icon(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (paused) "다시 듣기" else "잠깐 멈춤",
+                    tint = Color.White, modifier = Modifier.size(30.dp).clickable {
+                        InternalAudio.paused = !paused
+                        if (!paused) Speaker.stop()
+                    }.padding(6.dp))
+                // ⌂ Morago 화면 열기
+                Icon(Icons.Filled.Home, "앱 열기", tint = Color.White,
+                    modifier = Modifier.size(30.dp).clickable { onOpenApp() }.padding(6.dp))
                 // AI 켜기/끄기
                 val aiOn = AppSettings.aiRefine
                 Text("✨AI", fontSize = 11.sp, fontWeight = FontWeight.Bold,
