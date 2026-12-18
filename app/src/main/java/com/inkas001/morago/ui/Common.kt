@@ -1,5 +1,6 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.foundation.text.appendInlineContent
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
