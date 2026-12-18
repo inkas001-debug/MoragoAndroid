@@ -95,6 +95,10 @@ object AppSettings {
     fun overlaySize(): Pair<Int, Int> = prefs.getInt("overlayW", 0) to prefs.getInt("overlayH", 0)
     fun saveOverlaySize(w: Int, h: Int) { prefs.edit().putInt("overlayW", w).putInt("overlayH", h).apply() }
 
+    /** 동시통역 구분선 위치 (원문 칸 비율) */
+    fun splitRatio(landscape: Boolean): Float = prefs.getFloat(if (landscape) "splitL" else "splitP", if (landscape) 0.5f else 0.47f)
+    fun saveSplitRatio(landscape: Boolean, v: Float) { prefs.edit().putFloat(if (landscape) "splitL" else "splitP", v).apply() }
+
     var setupDone by mutableStateOf(false); private set
     /** 내부 소리 통역 때 다른 앱 위에 작은 자막 창 띄우기 */
     var floatingWindow by mutableStateOf(false); private set

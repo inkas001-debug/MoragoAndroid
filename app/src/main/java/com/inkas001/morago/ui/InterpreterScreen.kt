@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -464,19 +465,36 @@ fun InterpreterScreen(onBack: () -> Unit) {
             },
     ) {
         val landscape = maxWidth > maxHeight
+        // 구분선을 끌어서 위/아래(가로: 왼쪽/오른쪽) 칸 크기 조절. 칸 안의 글은 자동으로 맞춰지고 최신 줄로 스크롤됨
+        var split by remember(landscape) { mutableFloatStateOf(AppSettings.splitRatio(landscape)) }
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val totalPx = with(density) { if (landscape) maxWidth.toPx() else maxHeight.toPx() }
+        val dividerDrag = Modifier.pointerInput(landscape) {
+            detectDragGestures(onDragEnd = { AppSettings.saveSplitRatio(landscape, split) }) { change, drag ->
+                change.consume()
+                val d = if (landscape) drag.x else drag.y
+                split = (split + d / totalPx).coerceIn(0.2f, 0.8f)
+            }
+        }
         if (landscape) {
             Row(Modifier.fillMaxSize()) {
-                Pane(original = true, modifier = Modifier.weight(1f).fillMaxHeight().background(Color.White), topPad = true)
-                Box(Modifier.width(3.dp).fillMaxHeight().background(
-                    Brush.verticalGradient(listOf(Color.Transparent, MColors.purple.copy(alpha = 0.5f), Color.Transparent))))
-                Pane(original = false, modifier = Modifier.weight(1f).fillMaxHeight(), topPad = true)
+                Pane(original = true, modifier = Modifier.weight(split).fillMaxHeight().background(Color.White), topPad = true)
+                Box(Modifier.width(22.dp).fillMaxHeight().then(dividerDrag), contentAlignment = Alignment.Center) {
+                    Box(Modifier.width(3.dp).fillMaxHeight().background(
+                        Brush.verticalGradient(listOf(Color.Transparent, MColors.purple.copy(alpha = 0.5f), Color.Transparent))))
+                    Box(Modifier.size(width = 6.dp, height = 44.dp).clip(RoundedCornerShape(50)).background(MColors.purple.copy(alpha = 0.6f)))
+                }
+                Pane(original = false, modifier = Modifier.weight(1f - split).fillMaxHeight(), topPad = true)
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                Pane(original = true, modifier = Modifier.fillMaxWidth().weight(0.47f).background(Color.White), topPad = true)
-                Box(Modifier.fillMaxWidth().height(3.dp).background(
-                    Brush.horizontalGradient(listOf(Color.Transparent, MColors.purple.copy(alpha = 0.5f), Color.Transparent))))
-                Pane(original = false, modifier = Modifier.fillMaxWidth().weight(0.53f), topPad = false)
+                Pane(original = true, modifier = Modifier.fillMaxWidth().weight(split).background(Color.White), topPad = true)
+                Box(Modifier.fillMaxWidth().height(22.dp).then(dividerDrag), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().height(3.dp).background(
+                        Brush.horizontalGradient(listOf(Color.Transparent, MColors.purple.copy(alpha = 0.5f), Color.Transparent))))
+                    Box(Modifier.size(width = 44.dp, height = 6.dp).clip(RoundedCornerShape(50)).background(MColors.purple.copy(alpha = 0.6f)))
+                }
+                Pane(original = false, modifier = Modifier.fillMaxWidth().weight(1f - split), topPad = false)
             }
         }
 
