@@ -64,6 +64,8 @@ data class Line(
     val spoken: Boolean = false,
     /** 다 읽은 시각 (자막 창에서 조금 더 보여 준 뒤 지움) */
     val spokenAt: Long = 0L,
+    /** 입력칸으로 넣은 문장 (저장되고, 언어를 바꿔도 지워지지 않음) */
+    val typed: Boolean = false,
 )
 
 object InterpreterModel {
@@ -192,7 +194,50 @@ object InterpreterModel {
         if (isRunning) { stop(); start(context) }
     }
 
-    fun clear() { Speaker.stop(); lines.clear() }
+    /** 음성 자막만 지우기 (입력한 문장은 남김) */
+    fun clear() { Speaker.stop(); lines.removeAll { !it.typed } }
+
+    /** 모두 지우기 */
+    fun clearAll() { Speaker.stop(); lines.clear(); save() }
+
+    // 선택해서 지우기
+    var selecting by mutableStateOf(false)
+    val selected = mutableStateListOf<String>()
+    fun deleteSelected() {
+        lines.removeAll { it.id in selected }
+        selected.clear(); save()
+        if (lines.isEmpty()) selecting = false
+    }
+
+    // 입력한 문장 저장
+    private var file: java.io.File? = null
+    fun load(context: Context) {
+        if (file != null) return
+        file = java.io.File(context.filesDir, "typed_lines.json")
+        try {
+            val arr = org.json.JSONArray(file!!.readText())
+            val loaded = (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                Line(id = o.getString("id"), original = o.getString("original"), translated = o.getString("translated"),
+                    final = true, spoken = true, typed = true)
+            }
+            lines.addAll(0, loaded)
+        } catch (_: Exception) {}
+    }
+    private fun save() {
+        val arr = org.json.JSONArray()
+        lines.filter { it.typed }.forEach {
+            arr.put(org.json.JSONObject().put("id", it.id).put("original", it.original).put("translated", it.translated))
+        }
+        try { file?.writeText(arr.toString()) } catch (_: Exception) {}
+    }
+
+    /** 입력한 문장 다시 듣기 */
+    fun replay(line: Line) {
+        if (line.translated.isBlank() || line.translated.startsWith("⚠️")) return
+        if (Speaker.speakingId == line.id) { Speaker.stop(); return }
+        Speaker.speak(line.translated, my, id = line.id)
+    }
 
     private fun liveIndex(): Int {
         val i = lines.indexOfLast { !it.final }
@@ -274,12 +319,12 @@ object InterpreterModel {
     }
 
     /** 입력칸에서 넣은 문장을 한 줄로 추가 (번역·AI·읽기는 음성과 같음) */
-    fun addTyped(text: String) = finalize(text)
+    fun addTyped(text: String) { finalize(text, typed = true); save() }
 
-    private fun finalize(text: String) {
+    private fun finalize(text: String, typed: Boolean = false) {
         partialJob?.cancel()
         val i = liveIndex()
-        val line = lines[i].copy(original = text, final = true)
+        val line = lines[i].copy(original = text, final = true, typed = typed)
         lines[i] = line
         val id = line.id
         val from = their; val to = my
@@ -316,7 +361,10 @@ object InterpreterModel {
 
     private fun update(id: String, change: (Line) -> Line) {
         val i = lines.indexOfFirst { it.id == id }
-        if (i >= 0) lines[i] = change(lines[i])
+        if (i >= 0) {
+            lines[i] = change(lines[i])
+            if (lines[i].typed) save()
+        }
     }
 
     fun originalText() = lines.filter { it.original.isNotBlank() }.joinToString("\n") { it.original }
@@ -366,6 +414,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
             }
         }
     }
+    LaunchedEffect(Unit) { m.load(context) }
     LaunchedEffect(m.isRunning) {
         view.keepScreenOn = m.isRunning
         if (m.isRunning) { delay(2000); if (m.isRunning) controlsVisible = false } else controlsVisible = true
@@ -388,7 +437,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
                     val inOriginal = if (size.width > size.height) pos.x < size.width / 2f else pos.y < size.height * 0.47f
                     when {
                         // 번역 중이 아닐 때 위(가로: 왼쪽) 칸을 누르면 입력칸 열기
-                        !m.isRunning && !TypeInput.open && inOriginal && pos.y > 60.dp.toPx() -> TypeInput.open = true
+                        !m.isRunning && !m.selecting && !TypeInput.open && inOriginal && pos.y > 60.dp.toPx() -> TypeInput.open = true
                         pos.y < edge || pos.y > size.height - edge -> controlsVisible = true
                         m.isRunning -> controlsVisible = false
                     }
@@ -437,8 +486,17 @@ fun InterpreterScreen(onBack: () -> Unit) {
             }
         }
 
+        // 선택해서 지우기
+        if (m.selecting) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.White)) {
+            DeleteBar(
+                allSelected = m.selected.size == m.lines.size && m.lines.isNotEmpty(),
+                hasSelection = m.selected.isNotEmpty(),
+                onExit = { m.selecting = false; m.selected.clear() },
+                onAll = { if (m.selected.size == m.lines.size) m.selected.clear() else { m.selected.clear(); m.selected.addAll(m.lines.map { it.id }) } },
+                onDelete = { m.deleteSelected() })
+        }
         // 아래쪽 버튼
-        AnimatedVisibility(controlsVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
+        AnimatedVisibility(controlsVisible && !m.selecting, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 (m.errorMessage ?: Speaker.problem)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
                 // 내부 소리일 때: 자막 창 띄우기 스위치만
@@ -474,7 +532,10 @@ fun InterpreterScreen(onBack: () -> Unit) {
                                 context.startActivity(Intent.createChooser(send, "통역 내용 보내기"))
                             })
                             DropdownMenuItem(text = { Text("모두 지우기") }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, null) }, onClick = {
-                                menuOpen = false; m.clear()
+                                menuOpen = false; m.clearAll()
+                            })
+                            DropdownMenuItem(text = { Text("선택해서 지우기") }, leadingIcon = { Icon(Icons.Filled.EditNote, null) }, onClick = {
+                                menuOpen = false; m.selected.clear(); m.selecting = true
                             })
                         }
                     }
@@ -523,17 +584,38 @@ private fun PaneLines(original: Boolean, modifier: Modifier) {
                     // 읽고 있는 줄: 원문과 번역 모두 파란색, 다 읽으면 원래 색으로
                     val speaking = Speaker.speakingId == line.id
                     val prefix = if (!original && line.skipped) "⏭ " else if (!original && line.aiLate) "✨ " else ""
-                    Text(
-                        prefix + text,
-                        fontSize = if (current) 19.sp else 14.sp,
-                        fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
-                        color = when {
-                            speaking -> MColors.blue
-                            current -> Color(0xFF1C1C1E)
-                            else -> MColors.secondaryText
-                        },
-                        lineHeight = if (current) 26.sp else 20.sp,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = if (m.selecting) Modifier.clickable {
+                            if (line.id in m.selected) m.selected.remove(line.id) else m.selected.add(line.id)
+                        } else Modifier) {
+                        if (m.selecting) {
+                            Icon(if (line.id in m.selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                                tint = if (line.id in m.selected) MColors.purple else MColors.secondaryText,
+                                modifier = Modifier.padding(end = 8.dp).size(20.dp))
+                        }
+                        val body: @Composable () -> Unit = {
+                            Text(
+                                prefix + text,
+                                fontSize = if (current) 19.sp else 14.sp,
+                                fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
+                                color = when {
+                                    speaking -> MColors.blue
+                                    current -> Color(0xFF1C1C1E)
+                                    else -> MColors.secondaryText
+                                },
+                                lineHeight = if (current) 26.sp else 20.sp,
+                            )
+                        }
+                        Box(Modifier.weight(1f)) {
+                            // 길게 누르면 글자를 골라 복사할 수 있음
+                            if (m.selecting) body() else androidx.compose.foundation.text.selection.SelectionContainer { body() }
+                        }
+                        // 입력한 문장은 ▶ 로 다시 듣기
+                        if (line.typed && !original && !m.selecting) {
+                            Icon(if (speaking) Icons.Filled.StopCircle else Icons.Filled.PlayCircle, "듣기",
+                                tint = MColors.purple, modifier = Modifier.padding(start = 6.dp).size(26.dp).clickable { m.replay(line) })
+                        }
+                    }
                 }
             }
         }
