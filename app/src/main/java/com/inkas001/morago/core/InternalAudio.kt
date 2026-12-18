@@ -64,6 +64,7 @@ import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
 import com.google.mlkit.genai.speechrecognition.speechRecognizerRequest
 import com.inkas001.morago.MainActivity
 import com.inkas001.morago.ui.InterpreterModel
+import com.inkas001.morago.ui.TypeInput
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.vosk.Model
@@ -79,6 +80,8 @@ object InternalAudio {
     /** 받은 소리를 넘겨줄 곳 (음성인식 엔진) */
     @Volatile var sink: ((ByteArray, Int) -> Unit)? = null
     var running by mutableStateOf(false)
+    /** 입력칸 🎤용 짧은 내부 녹음이면 자막 창을 띄우지 않음 */
+    @Volatile var forInput = false
     var overlayLarge by mutableStateOf(false)
 
     fun start(context: Context, resultCode: Int, data: Intent) {
@@ -124,7 +127,7 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             val mp = mpm.getMediaProjection(code, data) ?: run { stopSelf(); return START_NOT_STICKY }
             mp.registerCallback(object : MediaProjection.Callback() {
-                override fun onStop() { main.post { InterpreterModel.stopFromService(); stopSelf() } }
+                override fun onStop() { main.post { InterpreterModel.stopFromService(); TypeInput.stopMic(); stopSelf() } }
             }, main)
             projection = mp
             startCapture(mp)
@@ -185,7 +188,7 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     private fun showOverlay() {
-        if (!AppSettings.floatingWindow) return
+        if (!AppSettings.floatingWindow || InternalAudio.forInput) return
         if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val dm = resources.displayMetrics

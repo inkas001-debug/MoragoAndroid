@@ -845,12 +845,17 @@ object TypeInput {
     private var listener: SpeechListener? = null
     private var before = ""
 
-    /** 🎤 한 문장을 말로 받아 입력칸에 채우기 */
+    private var pcm: Hearing? = null
+    private var appCtx: Context? = null
+    private var silenceJob: kotlinx.coroutines.Job? = null
+
+    private fun join(heard: String) = if (before.isEmpty()) heard else "$before $heard"
+
+    /** 🎤 외부(Ex): 마이크로 한 문장 받기 */
     fun toggleMic(context: Context) {
-        if (listening) { listener?.finishNow(); return }
+        if (listening) { if (pcm != null) stopMic() else listener?.finishNow(); return }
         val l = listener ?: SpeechListener(context.applicationContext).also { listener = it }
         before = text.trimEnd()
-        val join: (String) -> String = { heard -> if (before.isEmpty()) heard else "$before $heard" }
         l.onPartial = { text = join(it) }
         l.onFinal = { text = join(it) }
         l.onError = { toast(context, it) }
@@ -860,7 +865,54 @@ object TypeInput {
         l.start(AppSettings.theirLang, continuous = false)
     }
 
-    fun stopMic() { listener?.stop(); listening = false }
+    /** 🎤 내부(In): 허용을 받은 뒤 다른 앱 소리에서 한 문장 받기 */
+    fun startInternal(context: Context, code: Int, data: Intent) {
+        appCtx = context.applicationContext
+        before = text.trimEnd()
+        listening = true
+        Speaker.stop()
+        InternalAudio.forInput = true
+        InternalAudio.start(context, code, data)
+        val app = context.applicationContext
+        appScope.launch {
+            val list: List<() -> Hearing> = listOf({ MlKitPcmHearing() }, { VoskPcmHearing(app) })
+            var started: Hearing? = null
+            for (make in list) {
+                val h = make()
+                if (try { h.prepare(AppSettings.theirLang) } catch (e: Throwable) { false }) { started = h; break } else h.stop()
+            }
+            val h = started
+            if (h == null || !listening) {
+                h?.stop()
+                if (h == null) toast(context, "내부 소리 듣기에는 기기 안 인식 또는 Vosk 언어 데이터가 필요합니다 (설정 → 오프라인 데이터)")
+                stopMic(); return@launch
+            }
+            pcm = h
+            h.onPartial = { if (listening) { text = join(it); restartSilenceTimer() } }
+            // 한 문장이 끝나면 자동으로 멈춤
+            h.onFinal = { if (listening) { text = join(it); stopMic() } }
+            h.onFail = { stopMic() }
+            h.start()
+            restartSilenceTimer(12_000)
+        }
+    }
+
+    /** 말이 끊긴 채 시간이 지나면 자동으로 멈춤 */
+    private fun restartSilenceTimer(ms: Long = 3_000) {
+        silenceJob?.cancel()
+        silenceJob = appScope.launch { delay(ms); if (listening) stopMic() }
+    }
+
+    fun stopMic() {
+        silenceJob?.cancel()
+        listener?.stop()
+        pcm?.stop(); pcm = null
+        if (InternalAudio.forInput) {
+            appCtx?.let { if (InternalAudio.running) InternalAudio.stop(it) }
+            InternalAudio.forInput = false
+        }
+        listening = false
+    }
 
     fun close() { stopMic(); open = false; text = ""; preview = "" }
 
@@ -894,6 +946,11 @@ private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
             else TypeInput.text = listOf(TypeInput.text.trim(), found).filter { it.isNotEmpty() }.joinToString(sep.ifEmpty { "\n" })
         }
     }
+    val inputProjection = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val data = res.data
+        if (res.resultCode == android.app.Activity.RESULT_OK && data != null) TypeInput.startInternal(context, res.resultCode, data)
+        else toast(context, "내부 소리 듣기를 허용하지 않았습니다")
+    }
     LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: Exception) {} }
     // 언어팩이 없으면 입력칸을 열 때 바로 내려받기 안내
     LaunchedEffect(AppSettings.theirLangId, AppSettings.myLangId) {
@@ -919,14 +976,30 @@ private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
                 modifier = Modifier.fillMaxSize().focusRequester(focus),
             )
             if (TypeInput.text.isEmpty()) {
-                Text(if (TypeInput.listening) "듣는 중…" else "${AppSettings.theirLang.name} 입력",
+                Text(if (TypeInput.listening) (if (InterpreterModel.internalMode) "내부 소리 듣는 중…" else "듣는 중…") else "${AppSettings.theirLang.name} 입력",
                     fontSize = 21.sp, color = Color(0xFFC7C7CC))
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { TypeInput.close() }) { Icon(Icons.Filled.Close, "취소", tint = MColors.secondaryText) }
             // 말로 입력
-            IconButton(onClick = { withMic { TypeInput.toggleMic(context) } }) {
+            IconButton(onClick = {
+                when {
+                    TypeInput.listening -> TypeInput.stopMic()
+                    // In(내부)이 선택되어 있으면 다른 앱 소리를, Ex(외부)면 마이크를 들음
+                    InterpreterModel.internalMode -> {
+                        if (Build.VERSION.SDK_INT < 29) toast(context, "내부 소리는 안드로이드 10 이상에서 됩니다")
+                        else withMic {
+                            val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                            val intent = if (Build.VERSION.SDK_INT >= 34)
+                                mpm.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+                            else mpm.createScreenCaptureIntent()
+                            inputProjection.launch(intent)
+                        }
+                    }
+                    else -> withMic { TypeInput.toggleMic(context) }
+                }
+            }) {
                 Icon(if (TypeInput.listening) Icons.Filled.Stop else Icons.Filled.Mic, "말로 입력",
                     tint = if (TypeInput.listening) Color(0xFFFF3B30) else MColors.purple)
             }
