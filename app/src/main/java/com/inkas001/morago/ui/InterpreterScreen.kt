@@ -21,6 +21,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.focus.focusRequester
@@ -205,6 +207,8 @@ object InterpreterModel {
     // 선택해서 지우기
     var selecting by mutableStateOf(false)
     val selected = mutableStateListOf<String>()
+    fun deleteLine(id: String) { lines.removeAll { it.id == id }; save() }
+
     fun deleteSelected() {
         lines.removeAll { it.id in selected }
         selected.clear(); save()
@@ -578,7 +582,9 @@ private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
 private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
     val m = InterpreterModel
     val state = rememberLazyListState()
-    val lines = m.lines
+    // 위 칸: 입력한 문장은 빼고 음성 자막만 / 아래 칸: 음성 번역 + 입력한 문장 카드
+    val lines = if (original) m.lines.filter { !it.typed } else m.lines.toList()
+    val lastVoiceId = m.lines.lastOrNull { !it.typed }?.id
     LaunchedEffect(lines.size, lines.lastOrNull()?.original, lines.lastOrNull()?.translated) {
         if (lines.isNotEmpty()) state.animateScrollToItem(lines.size - 1)
     }
@@ -595,115 +601,116 @@ private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compo
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top, bottom = if (original) 14.dp else 110.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            itemsIndexed(lines, key = { _, l -> l.id }) { index, line ->
-                val current = index == lines.size - 1
-                val text = if (original) line.original else line.translated
-                if (text.isNotBlank()) {
-                    // 읽고 있는 줄: 원문과 번역 모두 파란색, 다 읽으면 원래 색으로
-                    val speaking = Speaker.speakingId == line.id
-                    val prefix = if (!original && line.skipped) "⏭ " else if (!original && line.aiLate) "✨ " else ""
-                    Row(verticalAlignment = Alignment.CenterVertically,
-                        modifier = if (m.selecting) Modifier.clickable {
-                            if (line.id in m.selected) m.selected.remove(line.id) else m.selected.add(line.id)
-                        } else Modifier) {
-                        if (m.selecting) {
-                            Icon(if (line.id in m.selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
-                                tint = if (line.id in m.selected) MColors.purple else MColors.secondaryText,
-                                modifier = Modifier.padding(end = 8.dp).size(20.dp))
-                        }
-                        val body: @Composable () -> Unit = {
-                            Text(
-                                prefix + text,
-                                fontSize = if (current) 19.sp else 14.sp,
-                                fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
-                                color = when {
-                                    speaking -> MColors.blue
-                                    current -> Color(0xFF1C1C1E)
-                                    else -> MColors.secondaryText
-                                },
-                                lineHeight = if (current) 26.sp else 20.sp,
-                            )
-                        }
-                        val needsPack = !original && line.translated.startsWith("⚠️")
-                        Box(Modifier.weight(1f).then(if (needsPack && !m.selecting) Modifier.clickable { m.retry(line) } else Modifier)) {
-                            // 길게 누르면 글자를 골라 복사할 수 있음
-                            if (m.selecting || needsPack) body() else androidx.compose.foundation.text.selection.SelectionContainer { body() }
-                        }
-                        // 입력한 문장은 ▶ 로 다시 듣기
-                        if (line.typed && !original && !m.selecting) {
-                            Icon(if (speaking) Icons.Filled.StopCircle else Icons.Filled.PlayCircle, "듣기",
-                                tint = MColors.purple, modifier = Modifier.padding(start = 6.dp).size(26.dp).clickable { m.replay(line) })
-                        }
+            items(lines, key = { it.id }) { line ->
+                if (line.typed && !original) TypedCard(line)
+                else VoiceLine(line, original, current = line.id == lastVoiceId)
+            }
+        }
+    }
+}
+
+/** 선택 모드의 동그라미 */
+@Composable
+private fun SelectMark(id: String) {
+    val m = InterpreterModel
+    Icon(if (id in m.selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+        tint = if (id in m.selected) MColors.purple else MColors.secondaryText,
+        modifier = Modifier.padding(end = 8.dp).size(20.dp))
+}
+
+/** 길게 누르면 나오는 메뉴: 원문 복사 · 번역 복사 · 삭제 */
+@Composable
+private fun LineMenu(line: Line, open: Boolean, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+        DropdownMenuItem(text = { Text("원문 복사") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null, tint = MColors.purple) }, onClick = {
+            onDismiss(); cm.setPrimaryClip(ClipData.newPlainText("Morago", line.original)); toast(context, "원문을 복사했습니다")
+        })
+        DropdownMenuItem(text = { Text("번역 복사") }, leadingIcon = { Icon(Icons.Filled.FileCopy, null, tint = MColors.purple) }, onClick = {
+            onDismiss(); cm.setPrimaryClip(ClipData.newPlainText("Morago", line.translated)); toast(context, "번역을 복사했습니다")
+        })
+        DropdownMenuItem(text = { Text("삭제", color = Color(0xFFFF3B30)) }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = MColors.purple) }, onClick = {
+            onDismiss(); InterpreterModel.deleteLine(line.id)
+        })
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun VoiceLine(line: Line, original: Boolean, current: Boolean) {
+    val m = InterpreterModel
+    val text = if (original) line.original else line.translated
+    if (text.isBlank()) return
+    var menu by remember { mutableStateOf(false) }
+    val speaking = Speaker.speakingId == line.id
+    val prefix = if (!original && line.skipped) "⏭ " else if (!original && line.aiLate) "✨ " else ""
+    val needsPack = !original && line.translated.startsWith("⚠️")
+    Box {
+        Row(
+            Modifier.fillMaxWidth().combinedClickable(
+                onClick = {
+                    when {
+                        m.selecting -> if (line.id in m.selected) m.selected.remove(line.id) else m.selected.add(line.id)
+                        needsPack -> m.retry(line)
                     }
+                },
+                onLongClick = { if (!m.selecting) menu = true },
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (m.selecting) SelectMark(line.id)
+            Text(
+                prefix + text,
+                fontSize = if (current) 19.sp else 14.sp,
+                fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
+                color = when {
+                    speaking -> MColors.blue
+                    current -> Color(0xFF1C1C1E)
+                    else -> MColors.secondaryText
+                },
+                lineHeight = if (current) 26.sp else 20.sp,
+            )
+        }
+        LineMenu(line, menu) { menu = false }
+    }
+}
+
+/** 입력한 문장: 아래 칸에 카드로 (원문 · 번역 · 다시 듣기) */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TypedCard(line: Line) {
+    val m = InterpreterModel
+    var menu by remember { mutableStateOf(false) }
+    val speaking = Speaker.speakingId == line.id
+    val needsPack = line.translated.startsWith("⚠️")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (m.selecting) SelectMark(line.id)
+        Box(Modifier.weight(1f)) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White)
+                    .combinedClickable(
+                        onClick = {
+                            when {
+                                m.selecting -> if (line.id in m.selected) m.selected.remove(line.id) else m.selected.add(line.id)
+                                needsPack -> m.retry(line)
+                            }
+                        },
+                        onLongClick = { if (!m.selecting) menu = true },
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text(line.original, fontSize = 16.sp, color = Color(0xFF1C1C1E))
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color(0xFFE5E5EA))
+                Text(line.translated.ifBlank { "번역 중…" }, fontSize = 16.sp,
+                    color = when { needsPack -> Color(0xFFFF3B30); speaking -> MColors.blue; else -> Color(0xFF1C1C1E) })
+                Row(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = !m.selecting) { m.replay(line) },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (speaking) Icons.Filled.StopCircle else Icons.Filled.GraphicEq, "다시 듣기",
+                        tint = if (speaking) MColors.purple else Color(0xFF3A3A3C), modifier = Modifier.size(26.dp))
                 }
             }
-        }
-    }
-}
-
-/** "A 文" 말풍선 두 개 + 아래 "번역" 글자 버튼 (통역 중에는 빨간색 "멈춤") */
-@Composable
-fun TranslateButton(running: Boolean, onClick: () -> Unit) {
-    val color = if (running) Color(0xFFFF3B30) else MColors.purple
-    Column(
-        Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        // 옆의 둥근 아이콘(38dp)과 비슷한 크기
-        Box(Modifier.size(width = 26.dp, height = 20.dp)) {
-            Bubble("A", color, tailLeft = true, modifier = Modifier.align(Alignment.TopStart))
-            Bubble("文", color, tailLeft = false, modifier = Modifier.align(Alignment.BottomEnd))
-        }
-        Text(if (running) "멈춤" else "번역", fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.SemiBold, color = color)
-    }
-}
-
-@Composable
-private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modifier) {
-    Box(modifier.size(width = 15.dp, height = 15.dp)) {
-        androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
-            val r = 4.dp.toPx()
-            val h = size.height * 0.80f
-            // 말풍선 몸통 (흰 테두리로 겹친 부분을 나눔)
-            drawRoundRect(Color.White, size = androidx.compose.ui.geometry.Size(size.width, h),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r + 2f))
-            drawRoundRect(color, topLeft = androidx.compose.ui.geometry.Offset(2f, 2f),
-                size = androidx.compose.ui.geometry.Size(size.width - 4f, h - 4f),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r))
-            // 꼬리
-            val p = androidx.compose.ui.graphics.Path()
-            if (tailLeft) {
-                p.moveTo(size.width * 0.18f, h - 3f); p.lineTo(size.width * 0.16f, size.height); p.lineTo(size.width * 0.42f, h - 3f)
-            } else {
-                p.moveTo(size.width * 0.58f, h - 3f); p.lineTo(size.width * 0.84f, size.height); p.lineTo(size.width * 0.82f, h - 3f)
-            }
-            p.close()
-            drawPath(p, color)
-        }
-        Text(text, color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold, lineHeight = 8.sp,
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 2.dp))
-    }
-}
-
-/** 소리 선택: Ex(외부, 마이크) / In(내부, 다른 앱 소리) */
-@Composable
-private fun SourceToggle() {
-    val m = InterpreterModel
-    Row(Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(50)).background(Color(0xFFEFEFF4)).padding(2.dp)) {
-        listOf(false to "Ex", true to "In").forEach { (internal, label) ->
-            val sel = m.internalMode == internal
-            val fg = if (sel) Color.White else Color(0xFF3A3A3C)
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
-                    .clickable(enabled = !m.isRunning) { m.internalMode = internal }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
-                Icon(if (internal) Icons.Filled.SpeakerPhone else Icons.AutoMirrored.Filled.VolumeUp, null,
-                    tint = fg, modifier = Modifier.padding(start = 2.dp).size(14.dp))
-            }
+            LineMenu(line, menu) { menu = false }
         }
     }
 }
