@@ -234,7 +234,15 @@ fun PhotoScreen(onBack: () -> Unit) {
             LangChip(AppSettings.photoSourceLangId, { AppSettings.updatePhotoSourceLang(it); m.detectedLangId = null },
                 includeAuto = true,
                 autoLabel = m.detectedLangId?.let { "${Lang.find(it).name} (자동)" } ?: "자동 감지")
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = Color.White, modifier = Modifier.padding(horizontal = 6.dp).size(18.dp))
+            // 언어 바꾸기 (자동 감지 중이면 알아낸 언어와 바꿈)
+            IconButton(onClick = {
+                val src = AppSettings.photoSourceLangId
+                val tgt = AppSettings.photoTargetLangId
+                val newTarget = if (src == "auto") (m.detectedLangId ?: "en") else src
+                AppSettings.updatePhotoSourceLang(tgt)
+                AppSettings.updatePhotoTargetLang(if (newTarget == tgt) "en" else newTarget)
+                m.detectedLangId = null
+            }) { Icon(Icons.Filled.SwapHoriz, "언어 바꾸기", tint = Color.White) }
             LangChip(AppSettings.photoTargetLangId, { AppSettings.updatePhotoTargetLang(it) })
             Spacer(Modifier.weight(1f))
             AIChip()
