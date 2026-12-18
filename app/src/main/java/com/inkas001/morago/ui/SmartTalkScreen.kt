@@ -61,6 +61,8 @@ object SmartTalkModel {
     val expanded = mutableStateListOf<String>()
     var selecting by mutableStateOf(false)
     val selected = mutableStateListOf<String>()
+    /** In: 영상(다른 앱) 소리에서 가져오기 */
+    var internal by mutableStateOf(false)
 
     private var listener: SpeechListener? = null
     private var file: File? = null
@@ -143,6 +145,9 @@ object SmartTalkModel {
         }
         makeReplies(msg.id, text, context, their, my)
     }
+
+    /** 영상 소리(In)에서 가져온 문장 */
+    fun addFromClip(text: String, their: Lang, my: Lang) = add(text, their, my)
 
     fun regenerate(m: SmartMessage) {
         val context = messages.takeWhile { it.id != m.id }.takeLast(2).map { it.original }
@@ -235,7 +240,36 @@ fun SmartTalkScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val m = SmartTalkModel
     val withMic = rememberWithMic { m.errorMessage = "마이크 권한을 허용해 주세요." }
-    LaunchedEffect(Unit) { m.load(context) }
+    LaunchedEffect(Unit) {
+        m.load(context)
+        // 들어올 때는 Ex. 영상 소리를 이미 듣고 있으면 In 유지
+        m.internal = InternalAudio.running && InternalAudio.clipMode
+    }
+    val projectionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { res ->
+        val data = res.data
+        if (res.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            InternalAudio.start(context, res.resultCode, data, clip = true)
+            toast(context, "이제 영상을 보다가 알림에서 [방금 ${ClipGrabber.SECONDS}초 가져오기]를 누르세요")
+        } else toast(context, "영상 소리 듣기를 허용하지 않았습니다")
+    }
+    val notifLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+    fun startClip() {
+        if (android.os.Build.VERSION.SDK_INT < 29) { toast(context, "영상 소리 가져오기는 안드로이드 10 이상에서 됩니다"); return }
+        if (AppSettings.smartTheirLangId == AppSettings.smartMyLangId) { m.errorMessage = "왼쪽과 오른쪽 언어가 같습니다."; return }
+        if (android.os.Build.VERSION.SDK_INT >= 33) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        withMic {
+            PackManager.ensure(Lang.find(AppSettings.smartTheirLangId), Lang.find(AppSettings.smartMyLangId)) {
+                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+                val intent = if (android.os.Build.VERSION.SDK_INT >= 34)
+                    mpm.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+                else mpm.createScreenCaptureIntent()
+                projectionLauncher.launch(intent)
+            }
+        }
+    }
+    val clipOn = InternalAudio.running && InternalAudio.clipMode
     DisposableEffect(Unit) { onDispose { m.cancel(); Speaker.stop(); m.selecting = false; m.selected.clear() } }
     val listState = rememberLazyListState()
     val last = m.messages.lastOrNull()
@@ -292,8 +326,18 @@ fun SmartTalkScreen(onBack: () -> Unit) {
             else -> Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 (m.errorMessage ?: Speaker.problem)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
-                MicButton(Lang.find(AppSettings.smartTheirLangId).name, Color.Black, Color.White, Modifier.widthIn(max = 600.dp).fillMaxWidth()) {
-                    withMic { m.toggle(context) }
+                if (m.internal && clipOn) ClipPanel()
+                Row(Modifier.widthIn(max = 600.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (!m.internal) {
+                        MicButton(Lang.find(AppSettings.smartTheirLangId).name, Color.Black, Color.White, Modifier.weight(1f)) {
+                            withMic { m.toggle(context) }
+                        }
+                    } else if (!clipOn) {
+                        MicButton("영상 소리 듣기 시작", MColors.purple, Color.White, Modifier.weight(1f)) { startClip() }
+                    } else {
+                        MicButton("영상 소리 끄기", Color(0xFFFF3B30), Color.White, Modifier.weight(1f)) { InternalAudio.stop(context) }
+                    }
+                    SmartSourceToggle(m.internal, enabled = !clipOn) { m.internal = it }
                 }
             }
         }
@@ -400,6 +444,53 @@ private fun ReplyRow(r: SmartReply, number: Int, langId: String, meaningLangId: 
             if (r.meaning.isNotBlank()) WaveText(r.meaning, speaking = Speaker.speakingId == "m-${r.text}", fontSize = 15.sp,
                 color = MColors.secondaryText, onWave = if (m.selecting) null else ({ m.speakMeaning(r, meaningLangId) }))
             if (r.reading.isNotBlank()) Text(r.reading, fontSize = 15.sp, color = MColors.purple.copy(alpha = 0.85f))
+        }
+    }
+}
+
+/** Ex(마이크) / In(영상 등 다른 앱 소리) */
+@Composable
+private fun SmartSourceToggle(internal: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.padding(start = 10.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE5E5EA)).padding(3.dp)) {
+        listOf(false to "Ex", true to "In").forEach { (v, label) ->
+            val sel = internal == v
+            val fg = if (sel) Color.White else Color(0xFF3A3A3C)
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
+                    .clickable(enabled = enabled) { onChange(v) }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg)
+                Icon(if (v) Icons.Filled.SpeakerPhone else Icons.AutoMirrored.Filled.VolumeUp, null,
+                    tint = fg, modifier = Modifier.padding(start = 2.dp).size(15.dp))
+            }
+        }
+    }
+}
+
+/** 영상 소리를 듣는 동안: 안내 + 가져오기·녹음 버튼 (알림에도 같은 버튼이 있음) */
+@Composable
+private fun ClipPanel() {
+    val context = LocalContext.current
+    Column(Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(14.dp))
+        .background(Color.White).padding(12.dp)) {
+        Text(
+            when {
+                ClipGrabber.busy -> "가져오는 중…"
+                ClipGrabber.recording -> "● 녹음 중… 끝나면 [■ 녹음 끝]을 누르세요"
+                else -> "유튜브·인스타·X 등에서 영상을 보다가, 알림을 내려 [방금 ${ClipGrabber.SECONDS}초 가져오기]를 누르세요."
+            },
+            fontSize = 13.sp, color = if (ClipGrabber.recording) Color(0xFFFF3B30) else MColors.secondaryText,
+        )
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { ClipGrabber.grabRecent(context) }, enabled = !ClipGrabber.busy, modifier = Modifier.weight(1f)) {
+                Text("방금 ${ClipGrabber.SECONDS}초 가져오기", fontSize = 13.sp)
+            }
+            OutlinedButton(onClick = { ClipGrabber.toggleRecording(context) }, enabled = !ClipGrabber.busy) {
+                Text(if (ClipGrabber.recording) "■ 녹음 끝" else "● 녹음", fontSize = 13.sp,
+                    color = if (ClipGrabber.recording) Color(0xFFFF3B30) else MColors.purple)
+            }
         }
     }
 }

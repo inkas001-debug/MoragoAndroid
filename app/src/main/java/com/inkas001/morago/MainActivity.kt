@@ -6,6 +6,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -21,8 +23,14 @@ class MainActivity : ComponentActivity() {
         com.inkas001.morago.core.AudioRelease.appContext = applicationContext
         Speaker.init(this)
         JapaneseReading.warmUp()
+        intent?.getStringExtra("open")?.let { openRoute = it }
         enableEdgeToEdge()
         setContent { MoragoTheme { MoragoApp() } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra("open")?.let { openRoute = it }
     }
 
     override fun onStart() {
@@ -45,9 +53,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** 알림에서 열 화면 */
+var openRoute by androidx.compose.runtime.mutableStateOf<String?>(null)
+
 @Composable
 fun MoragoApp() {
     val nav = rememberNavController()
+    androidx.compose.runtime.LaunchedEffect(openRoute) {
+        val r = openRoute ?: return@LaunchedEffect
+        openRoute = null
+        if (AppSettings.setupDone && nav.currentDestination?.route != r) nav.navigate(r) { launchSingleTop = true }
+    }
     PackDialogs()
     val start = remember { if (AppSettings.setupDone) "home" else "setup" }
     NavHost(navController = nav, startDestination = start) {

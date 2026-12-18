@@ -91,8 +91,14 @@ object InternalAudio {
     var overlayVisibility: ((Boolean) -> Unit)? = null
     fun setAppVisible(visible: Boolean) { overlayVisibility?.invoke(!visible) }
     var overlayLarge by mutableStateOf(false)
+    /** Smart Talk 내부 소리: 바로 번역하지 않고 최근 15초만 들고 있다가 버튼으로 가져옴 */
+    var clipMode by mutableStateOf(false)
 
-    fun start(context: Context, resultCode: Int, data: Intent) {
+    fun start(context: Context, resultCode: Int, data: Intent, clip: Boolean = false) {
+        // 다른 용도로 이미 돌고 있으면 먼저 끄고 새로 시작
+        if (running) context.stopService(Intent(context, CaptureService::class.java))
+        clipMode = clip
+        if (clip) ClipGrabber.reset()
         val i = Intent(context, CaptureService::class.java)
             .putExtra("code", resultCode).putExtra("data", data)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
@@ -127,6 +133,12 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 알림의 버튼 (Smart Talk 내부 소리)
+        when (intent?.action) {
+            ACT_GRAB -> { ClipGrabber.grabRecent(this); return START_NOT_STICKY }
+            ACT_REC -> { ClipGrabber.toggleRecording(this); return START_NOT_STICKY }
+            ACT_STOP -> { stopSelf(); return START_NOT_STICKY }
+        }
         startAsForeground()
         val code = intent?.getIntExtra("code", 0) ?: 0
         @Suppress("DEPRECATION") val data: Intent? = intent?.getParcelableExtra("data")
@@ -148,22 +160,57 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         return START_NOT_STICKY
     }
 
-    private fun startAsForeground() {
+    companion object {
+        const val ACT_GRAB = "morago.grab"
+        const val ACT_REC = "morago.rec"
+        const val ACT_STOP = "morago.stop"
+    }
+
+    private fun action(act: String, req: Int) = PendingIntent.getService(this, req,
+        Intent(this, CaptureService::class.java).setAction(act), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun buildNotification(): Notification {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel("capture", "내부 소리 통역", NotificationManager.IMPORTANCE_LOW))
         }
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
-        val n: Notification = NotificationCompat.Builder(this, "capture")
+        val openIntent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (InternalAudio.clipMode) openIntent.putExtra("open", "smarttalk")
+        val open = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val b = NotificationCompat.Builder(this, "capture")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Morago 내부 소리 통역 중")
-            .setContentText("다른 앱의 소리를 듣고 번역하고 있습니다")
             .setContentIntent(open)
             .setOngoing(true)
-            .build()
+            .setOnlyAlertOnce(true)
+        if (InternalAudio.clipMode) {
+            val text = when {
+                ClipGrabber.busy -> "가져오는 중…"
+                ClipGrabber.recording -> "● 녹음 중… 끝나면 [■ 녹음 끝]"
+                ClipGrabber.lastText.isNotBlank() -> "가져옴: ${ClipGrabber.lastText}  (눌러서 보기)"
+                else -> "영상을 보다가 [방금 ${ClipGrabber.SECONDS}초 가져오기]를 누르세요"
+            }
+            b.setContentTitle("Morago Smart Talk · 영상 소리 듣는 중")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .addAction(0, "방금 ${ClipGrabber.SECONDS}초 가져오기", action(ACT_GRAB, 1))
+                .addAction(0, if (ClipGrabber.recording) "■ 녹음 끝" else "● 녹음", action(ACT_REC, 2))
+                .addAction(0, "끄기", action(ACT_STOP, 3))
+        } else {
+            b.setContentTitle("Morago 내부 소리 통역 중").setContentText("다른 앱의 소리를 듣고 번역하고 있습니다")
+        }
+        return b.build()
+    }
+
+    private fun startAsForeground() {
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
-        ServiceCompat.startForeground(this, 7, n, type)
+        ServiceCompat.startForeground(this, 7, buildNotification(), type)
+        if (InternalAudio.clipMode) ClipGrabber.onStateChanged = {
+            main.post {
+                if (projection != null) try {
+                    (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(7, buildNotification())
+                } catch (_: Exception) {}
+            }
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -190,13 +237,15 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             val buf = ByteArray(3200)   // 0.1초
             while (capturing) {
                 val n = r.read(buf, 0, buf.size)
-                if (n > 0 && !InternalAudio.paused) InternalAudio.sink?.invoke(buf, n)
+                if (n <= 0) continue
+                if (InternalAudio.clipMode) ClipGrabber.feed(buf, n)
+                else if (!InternalAudio.paused) InternalAudio.sink?.invoke(buf, n)
             }
         }.also { it.start() }
     }
 
     private fun showOverlay() {
-        if (!AppSettings.floatingWindow || InternalAudio.forInput) return
+        if (!AppSettings.floatingWindow || InternalAudio.forInput || InternalAudio.clipMode) return
         if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val dm = resources.displayMetrics
@@ -260,6 +309,7 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         overlay = null
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         InternalAudio.running = false
+        if (InternalAudio.clipMode) { ClipGrabber.onStateChanged = null; ClipGrabber.reset(); InternalAudio.clipMode = false }
         super.onDestroy()
     }
 }
