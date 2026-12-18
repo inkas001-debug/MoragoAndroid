@@ -155,8 +155,9 @@ object InterpreterModel {
         val ok = try { h.prepare(their) } catch (e: Throwable) { false }
         if (!isRunning) { h.stop(); return }
         if (!ok) { h.stop(); startFrom(context, list, index + 1, internal); return }
-        h.onPartial = { partial(it) }
-        h.onFinal = { final(it) }
+        // 멈춘 뒤 늦게 오는 인식 결과는 무시
+        h.onPartial = { if (isRunning && hearing === h) partial(it) }
+        h.onFinal = { if (isRunning && hearing === h) final(it) }
         h.onFail = { msg ->
             // 이 엔진이 멈추면 다음 엔진으로 자동 전환
             h.stop()
@@ -191,8 +192,10 @@ object InterpreterModel {
         // 끝나지 않은 줄 정리
         val i = lines.indexOfLast { !it.final }
         if (i >= 0) {
-            if (lines[i].original.isBlank()) lines.removeAt(i) else finalize(lines[i].original)
+            if (lines[i].original.isBlank()) lines.removeAt(i)
+            else lines[i] = lines[i].copy(final = true)   // 마지막 줄은 그대로 남기고 더 읽지 않음
         }
+        Speaker.stop()
     }
 
     fun restartIfRunning(context: Context) {
@@ -376,6 +379,9 @@ object InterpreterModel {
 
     private fun speak(id: String, text: String) {
         if (!speakOut) return
+        // 번역을 멈춘 뒤에는 음성 줄을 읽지 않음 (입력한 문장만 예외)
+        val typed = lines.firstOrNull { it.id == id }?.typed == true
+        if (!isRunning && !typed) return
         Speaker.enqueue(text, my, id, adaptive = true) { update(id) { it.copy(skipped = true) } }
     }
 
@@ -610,8 +616,9 @@ private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compo
     Box(modifier) {
         if (lines.isEmpty()) {
             Text(
-                if (original) AppSettings.theirLang.name else AppSettings.myLang.name,
-                color = MColors.secondaryText, fontSize = 15.sp, modifier = Modifier.align(Alignment.Center),
+                if (original) AppSettings.theirLang.name + if (!m.isRunning) "\n(눌러서 입력)" else "" else AppSettings.myLang.name,
+                color = MColors.secondaryText, fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.align(Alignment.Center),
             )
         }
         LazyColumn(
@@ -672,6 +679,8 @@ private fun VoiceLine(line: Line, original: Boolean, current: Boolean) {
                     when {
                         m.selecting -> if (line.id in m.selected) m.selected.remove(line.id) else m.selected.add(line.id)
                         needsPack -> m.retry(line)
+                        // 멈춘 상태에서 위 칸을 누르면 입력칸 열기
+                        original && !m.isRunning -> TypeInput.open = true
                     }
                 },
                 onLongClick = { if (!m.selecting) menu = true },
