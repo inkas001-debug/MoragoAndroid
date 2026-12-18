@@ -383,7 +383,8 @@ object InterpreterModel {
             val engine = TranslationService.translationEngine
             if (engine != null) {
                 if (ml != null) update(id) { it.copy(translated = ml) }
-                val ai = async { TranslationService.within(12000) { TranslationService.aiTranslate(text, from, to, context, engine) } }
+                val ai = async { TranslationService.within(12000) { TranslationService.aiTranslate(text, from, to, context, engine,
+                    short = AppSettings.aiShort && !typed) } }
                 val fast = withTimeoutOrNull(3000) { ai.await() }
                 if (!fast.isNullOrBlank()) {
                     update(id) { it.copy(translated = fast) }
@@ -582,7 +583,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
                     if (it != AppSettings.myLangId) { AppSettings.updateMyLang(it); m.clear() }
                 }, filled = false)
                 Spacer(Modifier.weight(1f))
-                AIChip()
+                InterpreterAIChip()
             }
         }
 
@@ -1069,5 +1070,57 @@ private fun PreviewBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
             modifier = Modifier.padding(top = 6.dp))
         Text(TypeInput.preview.ifBlank { " " }, fontSize = 21.sp, color = Color(0xFF1C1C1E),
             modifier = Modifier.padding(top = 4.dp).verticalScroll(rememberScrollState()))
+    }
+}
+
+/** 동시통역 전용 ✨AI 버튼: 누르면 [AI 끄기 / AI 자세히 / AI 짧게] 메뉴 */
+@Composable
+private fun InterpreterAIChip() {
+    val context = LocalContext.current
+    val s = AppSettings
+    @Suppress("UNUSED_VARIABLE") val v = s.keyVersion
+    val on = s.aiRefine
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(50))
+                .background(if (on) MColors.purple else Color(0xFFE5E5EA))
+                .clickable { open = true }
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.AutoAwesome, null, tint = if (on) Color.White else MColors.secondaryText, modifier = Modifier.size(12.dp))
+            Text(if (on && s.aiShort) " AI·짧게" else " AI", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                color = if (on) Color.White else MColors.secondaryText)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            fun choose(ai: Boolean, short: Boolean) {
+                open = false
+                if (ai && !s.hasKey(s.refineEngine)) { toast(context, "설정 → AI 번역에서 ${s.refineEngine.title} API 키를 넣어 주세요"); return }
+                s.updateAiRefine(ai)
+                if (ai) s.updateAiShort(short)
+            }
+            val mode = if (!on) 0 else if (s.aiShort) 2 else 1
+            listOf(
+                Triple("AI 끄기", "기기 번역만 (무료)", 0),
+                Triple("AI 자세히", "빠짐없이 자연스럽게", 1),
+                Triple("AI 짧게", "핵심만 짧게 의역 · 바로 들을 수 있게", 2),
+            ).forEach { (title, sub, k) ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(title, fontWeight = if (mode == k) FontWeight.Bold else FontWeight.Normal,
+                                color = if (mode == k) MColors.purple else Color(0xFF1C1C1E))
+                            Text(sub, fontSize = 12.sp, color = MColors.secondaryText)
+                        }
+                    },
+                    leadingIcon = {
+                        Icon(if (mode == k) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                            tint = if (mode == k) MColors.purple else MColors.secondaryText)
+                    },
+                    onClick = { choose(k != 0, k == 2) },
+                )
+            }
+        }
     }
 }

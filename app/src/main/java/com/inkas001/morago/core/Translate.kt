@@ -179,15 +179,24 @@ object TranslationService {
     val translationEngine: Engine?
         get() = if (AppSettings.aiRepliesOnly) null else activeAIEngine
 
-    suspend fun aiTranslate(text: String, from: Lang, to: Lang, context: List<String> = emptyList(), engine: Engine): String {
-        var system = "You are a professional simultaneous interpreter. Translate the user's text from " +
+    suspend fun aiTranslate(text: String, from: Lang, to: Lang, context: List<String> = emptyList(), engine: Engine,
+                            short: Boolean = false): String {
+        var system = if (short)
+            // 동시통역 '짧게': 핵심만 짧게 의역해서 바로 읽을 수 있게
+            "You are a live simultaneous interpreter who must keep up with fast speech. Render the user's text from " +
+            "${from.englishName} into ${to.englishName} as a SHORT spoken paraphrase: keep only the core meaning, " +
+            "drop filler words, repetitions, hedges and minor details, and aim for about half the length of a full translation. " +
+            "Always keep names, numbers, negations and questions. Output only the paraphrase, natural and spoken-style, " +
+            "with no explanations, quotes or notes. The text comes from speech recognition and may contain " +
+            "misheard words; use the context to infer what was really said."
+        else "You are a professional simultaneous interpreter. Translate the user's text from " +
             "${from.englishName} to ${to.englishName}. Output only the translation, natural and spoken-style, " +
             "with no explanations, quotes or notes. The text comes from speech recognition and may contain " +
             "misheard words; use the context to infer what was really said and translate that."
         if (context.isNotEmpty()) {
             system += "\nEarlier sentences, for context only (do not translate them):\n" + context.joinToString("\n") { "- $it" }
         }
-        val out = AIClient.complete(engine, system, text, maxTokens = 400)
+        val out = AIClient.complete(engine, system, text, maxTokens = if (short) 200 else 400)
         AIUsage.record(text.length + 60)
         return out
     }

@@ -406,16 +406,18 @@ private fun OverlayPanel(
                     }.padding(6.dp))
                 // AI 켜기/끄기
                 val aiOn = AppSettings.aiRefine
-                Text("✨AI", fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                Text(if (aiOn && AppSettings.aiShort) "✨짧게" else "✨AI", fontSize = 11.sp, fontWeight = FontWeight.Bold,
                     color = if (aiOn) Color.White else Color.White.copy(alpha = 0.5f),
                     modifier = Modifier.padding(horizontal = 2.dp).clip(RoundedCornerShape(50))
                         .background(if (aiOn) Color(0xFF8E44EC) else Color.White.copy(alpha = 0.12f))
                         .clickable {
+                            // 누를 때마다: 끄기 → 자세히 → 짧게 → 끄기
+                            val toast = { t: String -> android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_SHORT).show() }
                             when {
-                                aiOn -> AppSettings.updateAiRefine(false)
-                                !AppSettings.hasKey(AppSettings.refineEngine) -> android.widget.Toast.makeText(context,
-                                    "설정 → AI 번역에서 API 키를 넣어 주세요", android.widget.Toast.LENGTH_SHORT).show()
-                                else -> AppSettings.updateAiRefine(true)
+                                aiOn && AppSettings.aiShort -> { AppSettings.updateAiRefine(false); toast("AI 끔") }
+                                aiOn -> { AppSettings.updateAiShort(true); toast("AI 짧게 (핵심만 의역)") }
+                                !AppSettings.hasKey(AppSettings.refineEngine) -> toast("설정 → AI 번역에서 API 키를 넣어 주세요")
+                                else -> { AppSettings.updateAiShort(false); AppSettings.updateAiRefine(true); toast("AI 자세히") }
                             }
                         }.padding(horizontal = 8.dp, vertical = 3.dp))
                 // 번역 읽기(스피커) 켜기/끄기

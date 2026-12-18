@@ -36,6 +36,8 @@ object AppSettings {
     var myLangId by mutableStateOf("ko"); private set
     // AI 번역
     var aiRefine by mutableStateOf(false); private set
+    /** 동시통역 AI: 핵심만 짧게 의역 */
+    var aiShort by mutableStateOf(false); private set
     var refineEngine by mutableStateOf(Engine.GEMINI); private set
     var aiDailyLimit by mutableIntStateOf(0); private set
     /** AI 는 Smart Talk 추천 답변에만 사용 (번역은 무료 기기 번역) */
@@ -59,6 +61,7 @@ object AppSettings {
         theirLangId = prefs.getString("theirLang", "en") ?: "en"
         myLangId = prefs.getString("myLang", "ko") ?: "ko"
         aiRefine = prefs.getBoolean("aiRefine", false)
+        aiShort = prefs.getBoolean("aiShort", false)
         refineEngine = enumValue(prefs.getString("refineEngine", null), Engine.GEMINI)
         aiDailyLimit = prefs.getInt("aiDailyLimit", 0)
         aiRepliesOnly = prefs.getBoolean("aiRepliesOnly", false)
@@ -81,6 +84,7 @@ object AppSettings {
 
     fun updateTheirLang(id: String) { theirLangId = id; prefs.edit().putString("theirLang", id).apply() }
     fun updateMyLang(id: String) { myLangId = id; prefs.edit().putString("myLang", id).apply() }
+    fun updateAiShort(on: Boolean) { aiShort = on; prefs.edit().putBoolean("aiShort", on).apply() }
     fun updateAiRefine(on: Boolean) { aiRefine = on; prefs.edit().putBoolean("aiRefine", on).apply() }
     fun updateRefineEngine(e: Engine) { refineEngine = e; prefs.edit().putString("refineEngine", e.name).apply() }
     fun updateAiRepliesOnly(on: Boolean) { aiRepliesOnly = on; prefs.edit().putBoolean("aiRepliesOnly", on).apply() }
