@@ -764,23 +764,12 @@ private fun TypedCard(line: Line) {
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text(line.original, fontSize = 16.sp,
-                    color = if (Speaker.speakingId == "o-${line.id}") MColors.blue else Color(0xFF1C1C1E))
-                // 원문 듣기
-                val origSpeaking = Speaker.speakingId == "o-${line.id}"
-                Row(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = !m.selecting) { m.replayOriginal(line) },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (origSpeaking) Icons.Filled.StopCircle else Icons.Filled.GraphicEq, "원문 듣기",
-                        tint = if (origSpeaking) MColors.purple else Color(0xFF3A3A3C), modifier = Modifier.size(26.dp))
-                }
+                WaveText(line.original, speaking = Speaker.speakingId == "o-${line.id}",
+                    onWave = if (m.selecting) null else ({ m.replayOriginal(line) }))
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color(0xFFE5E5EA))
-                Text(line.translated.ifBlank { "번역 중…" }, fontSize = 16.sp,
-                    color = when { needsPack -> Color(0xFFFF3B30); speaking -> MColors.blue; else -> Color(0xFF1C1C1E) })
-                Row(Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = !m.selecting) { m.replay(line) },
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (speaking) Icons.Filled.StopCircle else Icons.Filled.GraphicEq, "다시 듣기",
-                        tint = if (speaking) MColors.purple else Color(0xFF3A3A3C), modifier = Modifier.size(26.dp))
-                }
+                WaveText(line.translated.ifBlank { "번역 중…" }, speaking = speaking,
+                    onWave = if (m.selecting || needsPack || line.translated.isBlank()) null else ({ m.replay(line) }),
+                    color = if (needsPack) Color(0xFFFF3B30) else Color(0xFF1C1C1E))
             }
             LineMenu(line, menu) { menu = false }
         }
@@ -987,19 +976,7 @@ private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
     }
     Column(modifier.padding(start = 18.dp, end = 18.dp, top = top, bottom = 8.dp)) {
         Text(AppSettings.theirLang.name, fontSize = 13.sp, color = MColors.secondaryText)
-        Box(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)) {
-            androidx.compose.foundation.text.BasicTextField(
-                value = TypeInput.text,
-                onValueChange = { TypeInput.text = it },
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 21.sp, color = Color(0xFF1C1C1E)),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(MColors.purple),
-                modifier = Modifier.fillMaxSize().focusRequester(focus),
-            )
-            if (TypeInput.text.isEmpty()) {
-                Text(if (TypeInput.listening) (if (InterpreterModel.internalMode) "내부 소리 듣는 중…" else "듣는 중…") else "${AppSettings.theirLang.name} 입력",
-                    fontSize = 21.sp, color = Color(0xFFC7C7CC))
-            }
-        }
+        // 버튼은 위쪽에: 가로 화면에서 키보드가 올라와도 가려지지 않게
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { TypeInput.close() }) { Icon(Icons.Filled.Close, "취소", tint = MColors.secondaryText) }
             // 말로 입력
@@ -1040,6 +1017,20 @@ private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
             Button(onClick = { TypeInput.commit() }, enabled = TypeInput.text.isNotBlank(),
                 colors = ButtonDefaults.buttonColors(containerColor = MColors.purple)) { Text("✓ 완료") }
         }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = TypeInput.text,
+                onValueChange = { TypeInput.text = it },
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 21.sp, color = Color(0xFF1C1C1E)),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(MColors.purple),
+                modifier = Modifier.fillMaxSize().focusRequester(focus),
+            )
+            if (TypeInput.text.isEmpty()) {
+                Text(if (TypeInput.listening) (if (InterpreterModel.internalMode) "내부 소리 듣는 중…" else "듣는 중…") else "${AppSettings.theirLang.name} 입력",
+                    fontSize = 21.sp, color = Color(0xFFC7C7CC))
+            }
+        }
+
     }
 }
 

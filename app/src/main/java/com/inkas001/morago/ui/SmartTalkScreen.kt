@@ -195,7 +195,21 @@ object SmartTalkModel {
         Speaker.speak(m.original, Lang.find(m.theirLangId), id = key)
     }
 
+    fun speakTranslated(m: SmartMessage) {
+        val key = "t-${m.id}"
+        if (Speaker.speakingId == key) { Speaker.stop(); return }
+        Speaker.speak(m.translated, Lang.find(m.myLangId), id = key)
+    }
+
+    /** 추천 답변의 뜻(내 언어) 듣기 */
+    fun speakMeaning(r: SmartReply, langId: String) {
+        val key = "m-${r.text}"
+        if (Speaker.speakingId == key) { Speaker.stop(); return }
+        Speaker.speak(r.meaning, Lang.find(langId), id = key)
+    }
+
     fun speakReply(r: SmartReply, langId: String, slow: Boolean = false) {
+        if (!slow && Speaker.speakingId == "r-${r.text}") { Speaker.stop(); return }
         if (listening) return
         Speaker.speak(r.text, Lang.find(langId), rate = AppSettings.speechRate * (if (slow) 0.75f else 1f), id = "r-${r.text}")
     }
@@ -314,16 +328,13 @@ private fun SmartRow(msg: SmartMessage) {
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(msg.original, fontSize = 16.sp)
+                WaveText(msg.original, speaking = Speaker.speakingId == "msg-${msg.id}", fontSize = 16.sp,
+                    onWave = if (m.selecting) null else ({ m.speakOriginal(msg) }))
                 HorizontalDivider(color = Color.White)
-                Text(msg.translated, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                    color = if (msg.translated.startsWith("⚠️")) Color.Red else Color(0xFF1C1C1E))
-                val playing = Speaker.speakingId == "msg-${msg.id}"
-                Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !m.selecting) { m.speakOriginal(msg) }.padding(2.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (playing) Icons.Filled.StopCircle else Icons.Filled.GraphicEq, null,
-                        tint = if (playing) MColors.purple else Color(0xFF3A3A3C), modifier = Modifier.size(24.dp))
-                }
+                val bad = msg.translated.startsWith("⚠️") || msg.translated == "번역 중…"
+                WaveText(msg.translated, speaking = Speaker.speakingId == "t-${msg.id}", fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                    color = if (msg.translated.startsWith("⚠️")) Color.Red else Color(0xFF1C1C1E),
+                    onWave = if (m.selecting || bad) null else ({ m.speakTranslated(msg) }))
                 // 추천 답변
                 Row(
                     Modifier.clickable(enabled = !isLast && !m.selecting) { m.toggleExpanded(msg) },
@@ -347,7 +358,9 @@ private fun SmartRow(msg: SmartMessage) {
                         tint = MColors.secondaryText, modifier = Modifier.size(16.dp))
                 }
                 if (open) {
-                    msg.replies.forEachIndexed { i, r -> ReplyRow(r, i + 1, msg.replyLangId) }
+                    msg.replies.forEachIndexed { i, r ->
+                        ReplyRow(r, i + 1, msg.replyLangId, if (msg.replyLangId == msg.theirLangId) msg.myLangId else msg.theirLangId)
+                    }
                     val note = msg.replyNote ?: ""
                     if (note.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(note, fontSize = 12.sp, color = MColors.secondaryText, modifier = Modifier.weight(1f))
@@ -368,13 +381,12 @@ private fun SmartRow(msg: SmartMessage) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ReplyRow(r: SmartReply, number: Int, langId: String) {
+private fun ReplyRow(r: SmartReply, number: Int, langId: String, meaningLangId: String) {
     val m = SmartTalkModel
-    val speaking = Speaker.speakingId == "r-${r.text}"
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color.White)
             .combinedClickable(
-                onClick = { if (!m.selecting) m.speakReply(r, langId) },
+                onClick = {},
                 onLongClick = { if (!m.selecting) m.speakReply(r, langId, slow = true) },
             )
             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -382,15 +394,12 @@ private fun ReplyRow(r: SmartReply, number: Int, langId: String) {
     ) {
         Text("$number.", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = MColors.purple)
         Column(Modifier.weight(1f).padding(start = 8.dp)) {
-            Text(r.text, fontSize = 18.sp)
-            if (r.meaning.isNotBlank()) Text(r.meaning, fontSize = 15.sp, color = MColors.secondaryText)
+            // 답변(상대 언어) · 뜻(내 언어) 모두 문장 끝에 웨이브
+            WaveText(r.text, speaking = Speaker.speakingId == "r-${r.text}", fontSize = 18.sp,
+                onWave = if (m.selecting) null else ({ m.speakReply(r, langId) }))
+            if (r.meaning.isNotBlank()) WaveText(r.meaning, speaking = Speaker.speakingId == "m-${r.text}", fontSize = 15.sp,
+                color = MColors.secondaryText, onWave = if (m.selecting) null else ({ m.speakMeaning(r, meaningLangId) }))
             if (r.reading.isNotBlank()) Text(r.reading, fontSize = 15.sp, color = MColors.purple.copy(alpha = 0.85f))
-        }
-        Box(
-            Modifier.size(34.dp).clip(CircleShape).background(MColors.purple.copy(alpha = 0.08f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = if (speaking) MColors.purple else Color(0xFF555555), modifier = Modifier.size(18.dp))
         }
     }
 }

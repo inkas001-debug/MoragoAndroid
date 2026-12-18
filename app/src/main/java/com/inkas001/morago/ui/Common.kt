@@ -21,6 +21,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -242,4 +244,43 @@ fun CircleIcon(icon: ImageVector, size: Int, bg: Color, tint: Color, onClick: ()
         modifier.size(size.dp).clip(CircleShape).background(bg).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((size * 0.48f).dp)) }
+}
+
+/**
+ * 글 끝에 음성 웨이브 버튼을 붙인 글자. 문장이 길어 줄이 넘어가도 웨이브는 문장이 끝나는 곳에 붙음.
+ * onWave 를 누르면 읽기(다시 누르면 멈춤). 읽는 동안 글자·웨이브가 강조색.
+ */
+@Composable
+fun WaveText(
+    text: String,
+    speaking: Boolean,
+    onWave: (() -> Unit)?,
+    fontSize: androidx.compose.ui.unit.TextUnit = 16.sp,
+    color: Color = Color(0xFF1C1C1E),
+    fontWeight: FontWeight? = null,
+    modifier: Modifier = Modifier,
+) {
+    if (onWave == null || text.isBlank()) {
+        Text(text, fontSize = fontSize, color = color, fontWeight = fontWeight, modifier = modifier)
+        return
+    }
+    val annotated = androidx.compose.ui.text.buildAnnotatedString {
+        append(text)
+        append("  ")
+        appendInlineContent("wave", "[wave]")
+    }
+    val size = (fontSize.value * 1.35f).sp
+    val inline = mapOf(
+        "wave" to androidx.compose.foundation.text.InlineTextContent(
+            androidx.compose.ui.text.Placeholder(size, size, androidx.compose.ui.text.PlaceholderVerticalAlign.TextCenter)
+        ) {
+            Icon(
+                if (speaking) Icons.Filled.StopCircle else Icons.Filled.GraphicEq, if (speaking) "멈춤" else "듣기",
+                tint = if (speaking) MColors.purple else Color(0xFF3A3A3C),
+                modifier = Modifier.fillMaxSize().clip(CircleShape).clickable { onWave() },
+            )
+        },
+    )
+    Text(annotated, inlineContent = inline, fontSize = fontSize, fontWeight = fontWeight,
+        color = if (speaking) MColors.blue else color, modifier = modifier)
 }

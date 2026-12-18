@@ -122,9 +122,16 @@ object ConversationModel {
 
     fun speak(m: ConvMessage) {
         if (m.translated.startsWith("⚠️") || m.translated == "번역 중…") return
-        if (speakingId == m.id && Speaker.speakingId == m.id) { Speaker.stop(); speakingId = null; return }
+        if (Speaker.speakingId == m.id) { Speaker.stop(); speakingId = null; return }
         speakingId = m.id
         Speaker.speak(m.translated, Lang.find(m.toId), id = m.id)
+    }
+
+    /** 원문 듣기 */
+    fun speakOriginal(m: ConvMessage) {
+        val key = "o-${m.id}"
+        if (Speaker.speakingId == key) { Speaker.stop(); return }
+        Speaker.speak(m.original, Lang.find(m.fromId), id = key)
     }
 
     private fun update(id: String, change: (ConvMessage) -> ConvMessage) {
@@ -193,18 +200,17 @@ fun ConversationScreen(onBack: () -> Unit) {
                                 .background(if (msg.mine) MColors.bubble else Color.White)
                                 .combinedClickable(onClick = {
                                     if (m.selecting) { if (msg.id in m.selected) m.selected.remove(msg.id) else m.selected.add(msg.id) }
-                                    else m.speak(msg)
+                                    else Unit
                                 })
                                 .padding(12.dp),
                         ) {
-                            Text(msg.original, fontSize = 15.sp)
+                            WaveText(msg.original, speaking = Speaker.speakingId == "o-${msg.id}", fontSize = 15.sp,
+                                onWave = if (m.selecting) null else ({ m.speakOriginal(msg) }))
                             HorizontalDivider(Modifier.padding(vertical = 6.dp), color = MColors.page)
-                            Text(msg.translated, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                                color = if (msg.translated.startsWith("⚠️")) Color.Red else Color(0xFF1C1C1E))
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                                Icon(if (m.speakingId == msg.id && Speaker.speakingId == msg.id) Icons.Filled.StopCircle else Icons.Filled.GraphicEq,
-                                    null, tint = MColors.purple, modifier = Modifier.size(20.dp))
-                            }
+                            val bad = msg.translated.startsWith("⚠️") || msg.translated == "번역 중…"
+                            WaveText(msg.translated, speaking = Speaker.speakingId == msg.id, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                                color = if (msg.translated.startsWith("⚠️")) Color.Red else Color(0xFF1C1C1E),
+                                onWave = if (m.selecting || bad) null else ({ m.speak(msg) }))
                         }
                         if (!msg.mine) Spacer(Modifier.weight(0.12f))
                     }
