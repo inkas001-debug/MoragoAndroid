@@ -450,14 +450,12 @@ fun InterpreterScreen(onBack: () -> Unit) {
         } else toast(context, "내부 소리 듣기를 허용하지 않았습니다")
     }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    fun startInternal() {
+    var askOverlay by remember { mutableStateOf(false) }
+    fun startInternal(skipAsk: Boolean = false) {
         if (Build.VERSION.SDK_INT < 29) { toast(context, "내부 소리 통역은 안드로이드 10 이상에서 됩니다"); return }
-        // 화면 분할이 아니면 유튜브로 가는 순간 화면이 가려지므로 자막 창을 자동으로 켬
+        // 화면 분할이 아니면 유튜브로 가는 순간 화면이 가려지므로 자막 창을 쓸지 물어봄
         val split = (context as? android.app.Activity)?.isInMultiWindowMode == true
-        if (!split && !AppSettings.floatingWindow) {
-            AppSettings.updateFloatingWindow(true)
-            toast(context, "화면 분할이 아니어서 '자막 창 띄우기'를 켰습니다")
-        }
+        if (!skipAsk && !split && !AppSettings.floatingWindow) { askOverlay = true; return }
         if (AppSettings.floatingWindow && !Settings.canDrawOverlays(context)) {
             toast(context, "'다른 앱 위에 표시'를 허용한 뒤 다시 눌러 주세요")
             context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
@@ -476,7 +474,30 @@ fun InterpreterScreen(onBack: () -> Unit) {
             }
         }
     }
-    LaunchedEffect(Unit) { m.load(context) }
+    LaunchedEffect(Unit) {
+        m.load(context)
+        if (!m.isRunning) m.internalMode = false   // 들어올 때는 항상 Ex(외부 소리)로 시작
+    }
+    if (askOverlay) {
+        AlertDialog(
+            onDismissRequest = { askOverlay = false },
+            title = { Text("자막 창을 띄울까요?") },
+            text = {
+                Text("지금은 화면 분할 상태가 아닙니다.\n유튜브·영화 앱으로 가면 이 화면이 가려지므로, 다른 앱 위에 자막 창을 띄워 번역을 보여 드립니다.\n\n화면 분할을 쓰려면: 최근 앱 → Morago 아이콘 → '분할 화면으로 열기'",
+                    fontSize = 14.sp)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askOverlay = false
+                    AppSettings.updateFloatingWindow(true)
+                    startInternal(skipAsk = true)
+                }) { Text("자막 창 띄우기", color = MColors.purple, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askOverlay = false }) { Text("취소") }
+            },
+        )
+    }
     LaunchedEffect(m.isRunning) {
         view.keepScreenOn = m.isRunning
         if (m.isRunning) { delay(2000); if (m.isRunning) controlsVisible = false } else controlsVisible = true
