@@ -68,6 +68,8 @@ data class Line(
     val typed: Boolean = false,
 )
 
+const val NEED_PACK = "⚠️ 언어팩이 없어 번역하지 못했습니다 · 눌러서 언어팩 받기"
+
 object InterpreterModel {
     val lines = mutableStateListOf<Line>()
     var isRunning by mutableStateOf(false); private set
@@ -232,6 +234,19 @@ object InterpreterModel {
         try { file?.writeText(arr.toString()) } catch (_: Exception) {}
     }
 
+    /** ⚠️ 줄을 누르면: 언어팩을 받은 뒤 다시 번역 */
+    fun retry(line: Line) {
+        val from = their; val to = my
+        PackManager.ensure(from, to) {
+            update(line.id) { it.copy(translated = "번역 중…") }
+            appScope.launch {
+                val t = TranslationService.translate(line.original, from, to, 6000)
+                update(line.id) { it.copy(translated = t ?: NEED_PACK) }
+                if (t != null) speak(line.id, t)
+            }
+        }
+    }
+
     /** 입력한 문장 다시 듣기 */
     fun replay(line: Line) {
         if (line.translated.isBlank() || line.translated.startsWith("⚠️")) return
@@ -349,7 +364,7 @@ object InterpreterModel {
                 if (ml != null) {
                     update(id) { it.copy(translated = ml) }
                     speak(id, ml)
-                } else update(id) { it.copy(translated = "⚠️ 언어팩이 없어 번역하지 못했습니다") }
+                } else update(id) { it.copy(translated = NEED_PACK) }
             }
         }
     }
@@ -609,9 +624,10 @@ private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compo
                                 lineHeight = if (current) 26.sp else 20.sp,
                             )
                         }
-                        Box(Modifier.weight(1f)) {
+                        val needsPack = !original && line.translated.startsWith("⚠️")
+                        Box(Modifier.weight(1f).then(if (needsPack && !m.selecting) Modifier.clickable { m.retry(line) } else Modifier)) {
                             // 길게 누르면 글자를 골라 복사할 수 있음
-                            if (m.selecting) body() else androidx.compose.foundation.text.selection.SelectionContainer { body() }
+                            if (m.selecting || needsPack) body() else androidx.compose.foundation.text.selection.SelectionContainer { body() }
                         }
                         // 입력한 문장은 ▶ 로 다시 듣기
                         if (line.typed && !original && !m.selecting) {
@@ -699,6 +715,7 @@ object TypeInput {
     var text by mutableStateOf("")
     var preview by mutableStateOf("")
     var listening by mutableStateOf(false); private set
+    var needPack by mutableStateOf(false)
     private var listener: SpeechListener? = null
     private var before = ""
 
@@ -721,12 +738,15 @@ object TypeInput {
 
     fun close() { stopMic(); open = false; text = ""; preview = "" }
 
-    /** ✓ 완료: 기록에 한 줄 추가하고 번역을 읽어 줌 */
+    /** ✓ 완료: 언어팩이 없으면 먼저 받고, 기록에 한 줄 추가하고 번역을 읽어 줌 */
     fun commit() {
         val t = text.trim()
         stopMic()
-        if (t.isNotEmpty()) InterpreterModel.addTyped(t)
-        open = false; text = ""; preview = ""
+        if (t.isEmpty()) { close(); return }
+        PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) {
+            InterpreterModel.addTyped(t)
+            open = false; text = ""; preview = ""
+        }
     }
 }
 
@@ -749,6 +769,12 @@ private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
         }
     }
     LaunchedEffect(Unit) { try { focus.requestFocus() } catch (_: Exception) {} }
+    // 언어팩이 없으면 입력칸을 열 때 바로 내려받기 안내
+    LaunchedEffect(AppSettings.theirLangId, AppSettings.myLangId) {
+        val ready = TranslationService.translationEngine != null || MlTranslate.isReady(AppSettings.theirLang, AppSettings.myLang)
+        TypeInput.needPack = !ready
+        if (!ready) PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { TypeInput.needPack = false }
+    }
     // 입력하는 동안 아래 칸에 실시간 번역
     LaunchedEffect(TypeInput.text, AppSettings.theirLangId, AppSettings.myLangId) {
         val t = TypeInput.text.trim()
@@ -802,6 +828,14 @@ private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
 private fun PreviewBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
     Column(modifier.padding(start = 18.dp, end = 18.dp, top = top, bottom = 14.dp)) {
         Text(AppSettings.myLang.name, fontSize = 13.sp, color = MColors.purple)
+        if (TypeInput.needPack && PackManager.downloading == null) Text(
+            "${AppSettings.theirLang.name} → ${AppSettings.myLang.name} 언어팩이 없습니다 · 눌러서 받기",
+            fontSize = 14.sp, color = Color(0xFFFF3B30),
+            modifier = Modifier.padding(top = 6.dp).clickable {
+                PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { TypeInput.needPack = false }
+            })
+        if (PackManager.downloading != null) Text("언어팩 받는 중…", fontSize = 14.sp, color = MColors.secondaryText,
+            modifier = Modifier.padding(top = 6.dp))
         Text(TypeInput.preview.ifBlank { " " }, fontSize = 21.sp, color = Color(0xFF1C1C1E),
             modifier = Modifier.padding(top = 4.dp).verticalScroll(rememberScrollState()))
     }
