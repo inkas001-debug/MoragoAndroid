@@ -715,6 +715,73 @@ private fun TypedCard(line: Line) {
     }
 }
 
+/** "A 文" 말풍선 두 개 + 아래 "번역" 글자 버튼 (통역 중에는 빨간색 "멈춤") */
+@Composable
+fun TranslateButton(running: Boolean, onClick: () -> Unit) {
+    val color = if (running) Color(0xFFFF3B30) else MColors.purple
+    Column(
+        Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        // 옆의 둥근 아이콘(38dp)과 비슷한 크기
+        Box(Modifier.size(width = 26.dp, height = 20.dp)) {
+            Bubble("A", color, tailLeft = true, modifier = Modifier.align(Alignment.TopStart))
+            Bubble("文", color, tailLeft = false, modifier = Modifier.align(Alignment.BottomEnd))
+        }
+        Text(if (running) "멈춤" else "번역", fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.SemiBold, color = color)
+    }
+}
+
+@Composable
+private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modifier) {
+    Box(modifier.size(width = 15.dp, height = 15.dp)) {
+        androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+            val r = 4.dp.toPx()
+            val h = size.height * 0.80f
+            // 말풍선 몸통 (흰 테두리로 겹친 부분을 나눔)
+            drawRoundRect(Color.White, size = androidx.compose.ui.geometry.Size(size.width, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r + 2f))
+            drawRoundRect(color, topLeft = androidx.compose.ui.geometry.Offset(2f, 2f),
+                size = androidx.compose.ui.geometry.Size(size.width - 4f, h - 4f),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(r))
+            // 꼬리
+            val p = androidx.compose.ui.graphics.Path()
+            if (tailLeft) {
+                p.moveTo(size.width * 0.18f, h - 3f); p.lineTo(size.width * 0.16f, size.height); p.lineTo(size.width * 0.42f, h - 3f)
+            } else {
+                p.moveTo(size.width * 0.58f, h - 3f); p.lineTo(size.width * 0.84f, size.height); p.lineTo(size.width * 0.82f, h - 3f)
+            }
+            p.close()
+            drawPath(p, color)
+        }
+        Text(text, color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold, lineHeight = 8.sp,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 2.dp))
+    }
+}
+
+/** 소리 선택: Ex(외부, 마이크) / In(내부, 다른 앱 소리) */
+@Composable
+private fun SourceToggle() {
+    val m = InterpreterModel
+    Row(Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(50)).background(Color(0xFFEFEFF4)).padding(2.dp)) {
+        listOf(false to "Ex", true to "In").forEach { (internal, label) ->
+            val sel = m.internalMode == internal
+            val fg = if (sel) Color.White else Color(0xFF3A3A3C)
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
+                    .clickable(enabled = !m.isRunning) { m.internalMode = internal }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
+                Icon(if (internal) Icons.Filled.SpeakerPhone else Icons.AutoMirrored.Filled.VolumeUp, null,
+                    tint = fg, modifier = Modifier.padding(start = 2.dp).size(14.dp))
+            }
+        }
+    }
+}
+
 // MARK: - 입력칸 (번역 중이 아닐 때 위 칸을 누르면: 키보드 · 말로 입력 · 붙여넣기 · 글자 찍기)
 
 object TypeInput {
