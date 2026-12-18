@@ -600,8 +600,9 @@ private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
 private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
     val m = InterpreterModel
     val state = rememberLazyListState()
-    // 위 칸: 입력한 문장은 빼고 음성 자막만 / 아래 칸: 음성 번역 + 입력한 문장 카드
-    val lines = if (original) m.lines.filter { !it.typed } else m.lines.toList()
+    // 위 칸: 음성 자막만 / 아래 칸: 음성 번역 + 입력한 문장 카드
+    // 번역(동시통역) 중에는 입력한 문장 카드를 숨기고 동시통역 화면으로만 보여 줌
+    val lines = if (original || m.isRunning) m.lines.filter { !it.typed } else m.lines.toList()
     val lastVoiceId = m.lines.lastOrNull { !it.typed }?.id
     LaunchedEffect(lines.size, lines.lastOrNull()?.original, lines.lastOrNull()?.translated) {
         if (lines.isNotEmpty()) state.animateScrollToItem(lines.size - 1)
