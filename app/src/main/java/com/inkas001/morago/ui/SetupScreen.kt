@@ -28,7 +28,7 @@ object SetupModel {
     val selected = mutableStateListOf("ko", "en", "ja")
     var withVosk by mutableStateOf(true)
     var running by mutableStateOf(false); private set
-    var finished by mutableStateOf(false); private set
+    var finished by mutableStateOf(false)
     /** 언어별 진행 상태 문구 */
     val status = mutableStateMapOf<String, String>()
 
@@ -68,6 +68,8 @@ fun SetupScreen(onDone: () -> Unit) {
     val context = LocalContext.current
     val m = SetupModel
     LaunchedEffect(Unit) {
+        // 다시 들어오면 [내려받기] 버튼부터
+        if (!m.running) m.finished = false
         // 이미 받아 둔 언어 표시
         for (l in Lang.all) {
             val parts = mutableListOf<String>()
@@ -90,7 +92,10 @@ fun SetupScreen(onDone: () -> Unit) {
                     val on = l.id in m.selected
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White)
-                            .clickable(enabled = !m.running) { if (on) m.selected.remove(l.id) else m.selected.add(l.id) }
+                            .clickable(enabled = !m.running) {
+                                if (on) m.selected.remove(l.id) else m.selected.add(l.id)
+                                m.finished = false   // 언어를 고치면 다시 [내려받기] 버튼으로
+                            }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -105,7 +110,7 @@ fun SetupScreen(onDone: () -> Unit) {
                 item {
                     Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("예비 음성인식(Vosk)도 받기", fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        Switch(checked = m.withVosk, onCheckedChange = { m.withVosk = it }, enabled = !m.running)
+                        Switch(checked = m.withVosk, onCheckedChange = { m.withVosk = it; m.finished = false }, enabled = !m.running)
                     }
                 }
             }
