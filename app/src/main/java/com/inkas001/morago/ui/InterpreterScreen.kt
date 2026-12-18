@@ -69,6 +69,9 @@ data class Line(
     val spokenAt: Long = 0L,
     /** 입력칸으로 넣은 문장 (저장되고, 언어를 바꿔도 지워지지 않음) */
     val typed: Boolean = false,
+    /** 입력한 문장의 원문·번역 언어 (다시 듣기용) */
+    val fromId: String = "",
+    val toId: String = "",
 )
 
 const val NEED_PACK = "⚠️ 언어팩이 없어 번역하지 못했습니다 · 눌러서 언어팩 받기"
@@ -229,6 +232,7 @@ object InterpreterModel {
             val loaded = (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
                 Line(id = o.getString("id"), original = o.getString("original"), translated = o.getString("translated"),
+                    fromId = o.optString("fromId"), toId = o.optString("toId"),
                     final = true, spoken = true, typed = true)
             }
             lines.addAll(0, loaded)
@@ -237,7 +241,8 @@ object InterpreterModel {
     private fun save() {
         val arr = org.json.JSONArray()
         lines.filter { it.typed }.forEach {
-            arr.put(org.json.JSONObject().put("id", it.id).put("original", it.original).put("translated", it.translated))
+            arr.put(org.json.JSONObject().put("id", it.id).put("original", it.original).put("translated", it.translated)
+                .put("fromId", it.fromId).put("toId", it.toId))
         }
         try { file?.writeText(arr.toString()) } catch (_: Exception) {}
     }
@@ -255,11 +260,17 @@ object InterpreterModel {
         }
     }
 
-    /** 입력한 문장 다시 듣기 */
+    /** 입력한 문장 다시 듣기: 번역(아래) / 원문(위) */
     fun replay(line: Line) {
         if (line.translated.isBlank() || line.translated.startsWith("⚠️")) return
         if (Speaker.speakingId == line.id) { Speaker.stop(); return }
-        Speaker.speak(line.translated, my, id = line.id)
+        Speaker.speak(line.translated, if (line.toId.isNotEmpty()) Lang.find(line.toId) else my, id = line.id)
+    }
+
+    fun replayOriginal(line: Line) {
+        val key = "o-${line.id}"
+        if (Speaker.speakingId == key) { Speaker.stop(); return }
+        Speaker.speak(line.original, if (line.fromId.isNotEmpty()) Lang.find(line.fromId) else their, id = key)
     }
 
     private fun liveIndex(): Int {
@@ -347,7 +358,8 @@ object InterpreterModel {
     private fun finalize(text: String, typed: Boolean = false) {
         partialJob?.cancel()
         val i = liveIndex()
-        val line = lines[i].copy(original = text, final = true, typed = typed)
+        val line = lines[i].copy(original = text, final = true, typed = typed,
+            fromId = if (typed) their.id else "", toId = if (typed) my.id else "")
         lines[i] = line
         val id = line.id
         val from = their; val to = my
@@ -436,7 +448,11 @@ fun InterpreterScreen(onBack: () -> Unit) {
         withMic {
             PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) {
                 val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+                // 안드로이드 14+: 앱 고르기 목록 없이 '전체 화면'으로 바로 묻기
+                val intent = if (Build.VERSION.SDK_INT >= 34)
+                    mpm.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay())
+                else mpm.createScreenCaptureIntent()
+                projectionLauncher.launch(intent)
             }
         }
     }
@@ -728,7 +744,15 @@ private fun TypedCard(line: Line) {
                     )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
             ) {
-                Text(line.original, fontSize = 16.sp, color = Color(0xFF1C1C1E))
+                Text(line.original, fontSize = 16.sp,
+                    color = if (Speaker.speakingId == "o-${line.id}") MColors.blue else Color(0xFF1C1C1E))
+                // 원문 듣기
+                val origSpeaking = Speaker.speakingId == "o-${line.id}"
+                Row(Modifier.padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = !m.selecting) { m.replayOriginal(line) },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (origSpeaking) Icons.Filled.StopCircle else Icons.Filled.GraphicEq, "원문 듣기",
+                        tint = if (origSpeaking) MColors.purple else Color(0xFF3A3A3C), modifier = Modifier.size(26.dp))
+                }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color(0xFFE5E5EA))
                 Text(line.translated.ifBlank { "번역 중…" }, fontSize = 16.sp,
                     color = when { needsPack -> Color(0xFFFF3B30); speaking -> MColors.blue; else -> Color(0xFF1C1C1E) })
