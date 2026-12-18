@@ -226,7 +226,13 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
                     try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
                 },
                 onResizeEnd = { AppSettings.saveOverlaySize(params.width, params.height) },
-                onClose = { InterpreterModel.stop(); stopSelf() },
+                // ✕: 통역을 멈추고 자막 창을 닫은 뒤 Morago 동시통역 화면으로 돌아감
+                onClose = {
+                    InterpreterModel.stop()
+                    startActivity(Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                    stopSelf()
+                },
                 onOpenApp = {
                     startActivity(Intent(this, MainActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
@@ -296,9 +302,6 @@ private fun OverlayPanel(
                         InternalAudio.paused = !paused
                         if (!paused) Speaker.stop()
                     }.padding(6.dp))
-                // ⌂ Morago 화면 열기
-                Icon(Icons.Filled.Home, "앱 열기", tint = Color.White,
-                    modifier = Modifier.size(30.dp).clickable { onOpenApp() }.padding(6.dp))
                 // AI 켜기/끄기
                 val aiOn = AppSettings.aiRefine
                 Text("✨AI", fontSize = 11.sp, fontWeight = FontWeight.Bold,
