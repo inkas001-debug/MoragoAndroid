@@ -151,7 +151,7 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             }, main)
             projection = mp
             startCapture(mp)
-            showOverlay()
+            if (InternalAudio.clipMode) showClipBar() else showOverlay()
             InternalAudio.running = true
         } catch (e: Exception) {
             InterpreterModel.errorMessage = "내부 소리를 받지 못했습니다: ${e.message}"
@@ -294,6 +294,51 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         InternalAudio.overlayVisibility = { show -> main.post { view.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE } }
         // 지금 Morago 화면이 보이면 숨긴 채로 시작
         view.visibility = android.view.View.GONE
+    }
+
+    /** Smart Talk 영상 소리: 모든 앱 위에 [⏪15초] [● 녹음] [✕] 작은 막대 */
+    private fun showClipBar() {
+        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val dm = resources.displayMetrics
+        val (sx, sy) = AppSettings.clipBarPos()
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = if (sx >= 0) sx else (dm.widthPixels * 0.5f - 90 * dm.density).toInt()
+            y = if (sy >= 0) sy else (dm.heightPixels * 0.62f).toInt()
+        }
+        val view = ComposeView(this)
+        view.setViewTreeLifecycleOwner(this)
+        view.setViewTreeSavedStateRegistryOwner(this)
+        view.setContent {
+            ClipBar(
+                onDrag = { dx, dy ->
+                    params.x = (params.x + dx.toInt()).coerceIn(0, dm.widthPixels - 60)
+                    params.y = (params.y + dy.toInt()).coerceIn(0, dm.heightPixels - 60)
+                    try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
+                },
+                onDragEnd = { AppSettings.saveClipBarPos(params.x, params.y) },
+                onGrab = { ClipGrabber.grabRecent(this) },
+                onRecord = { ClipGrabber.toggleRecording(this) },
+                // ✕: 듣기만 끄고 영상은 그대로
+                onClose = { stopSelf() },
+                onOpen = {
+                    startActivity(Intent(this, MainActivity::class.java).putExtra("open", "smarttalk")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                },
+            )
+        }
+        lifecycleRegistry.currentState = Lifecycle.State.RESUMED
+        wm.addView(view, params)
+        overlay = view
+        InternalAudio.overlayVisibility = { show -> main.post { view.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE } }
+        view.visibility = android.view.View.GONE   // 지금은 Morago 화면이 보이므로 숨김
     }
 
     /** 최근 앱 목록에서 Morago를 밀어서 닫으면 소리 받기도 끔 */
@@ -551,4 +596,78 @@ class VoskPcmHearing(private val context: Context) : Hearing {
     }
     override fun pause() {}
     override fun resume() {}
+}
+
+/** 영상 위 작은 막대: ⠿ 끌기 · ⏪15초 · ● 녹음 · ✕. 가져오면 ✓ 와 문장 한 줄을 잠깐 보여 줌 (누르면 Smart Talk) */
+@Composable
+private fun ClipBar(
+    onDrag: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onGrab: () -> Unit,
+    onRecord: () -> Unit,
+    onClose: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    val busy = ClipGrabber.busy
+    val recording = ClipGrabber.recording
+    var showDone by remember { mutableStateOf(false) }
+    var doneText by remember { mutableStateOf("") }
+    val first = remember { ClipGrabber.doneCount }
+    LaunchedEffect(ClipGrabber.doneCount) {
+        if (ClipGrabber.doneCount == first) return@LaunchedEffect
+        doneText = ClipGrabber.lastText
+        showDone = true
+        delay(4000)
+        showDone = false
+    }
+    // 녹음 중 ● 깜박임
+    var blink by remember { mutableStateOf(true) }
+    LaunchedEffect(recording) { while (recording) { delay(500); blink = !blink }; blink = true }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            Modifier.clip(RoundedCornerShape(50)).background(Color(0xCC1C1C1E)).padding(horizontal = 4.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(width = 22.dp, height = 34.dp).pointerInput(Unit) {
+                    detectDragGestures(onDragEnd = { onDragEnd() }) { change, drag -> change.consume(); onDrag(drag.x, drag.y) }
+                },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.DragIndicator, "옮기기", tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp)) }
+            // ⏪15초
+            Box(
+                Modifier.height(34.dp).clip(RoundedCornerShape(50)).clickable(enabled = !busy) { onGrab() }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    when { busy -> "⋯"; showDone -> "✓"; else -> "⏪${ClipGrabber.SECONDS}초" },
+                    color = if (showDone) Color(0xFF34C759) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                )
+            }
+            // ● 녹음
+            Box(
+                Modifier.size(34.dp).clip(RoundedCornerShape(50)).clickable(enabled = !busy) { onRecord() },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (recording) Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFFF3B30).copy(alpha = if (blink) 1f else 0.35f)))
+                else Box(Modifier.size(16.dp).clip(RoundedCornerShape(50)).background(Color(0xFFFF3B30)))
+            }
+            // ✕
+            Box(
+                Modifier.size(34.dp).clip(RoundedCornerShape(50)).clickable { onClose() },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.Close, "끄기", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp)) }
+        }
+        if (recording) {
+            Text("녹음 중 · ■ 누르면 끝", color = Color.White, fontSize = 11.sp,
+                modifier = Modifier.padding(top = 3.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xCCFF3B30)).padding(horizontal = 8.dp, vertical = 2.dp))
+        } else if (showDone && doneText.isNotBlank()) {
+            Text(doneText, color = Color.White, fontSize = 12.sp, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 3.dp).widthIn(max = 260.dp).clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xCC5E5CE6)).clickable { onOpen() }.padding(horizontal = 8.dp, vertical = 3.dp))
+        }
+    }
 }

@@ -126,6 +126,10 @@ object AppSettings {
     fun hasKey(e: Engine) = apiKey(e).isNotBlank()
 
     // 숫자 저장 (사용량 등)
+    /** Smart Talk 영상 위 버튼 막대 위치 */
+    fun clipBarPos(): Pair<Int, Int> = prefs.getInt("clipBarX", -1) to prefs.getInt("clipBarY", -1)
+    fun saveClipBarPos(x: Int, y: Int) { prefs.edit().putInt("clipBarX", x).putInt("clipBarY", y).apply() }
+
     fun prefsInt(key: String): Int = prefs.getInt(key, 0)
     fun prefsAdd(key: String, add: Int) { prefs.edit().putInt(key, prefs.getInt(key, 0) + add).apply() }
 

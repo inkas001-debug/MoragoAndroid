@@ -250,14 +250,24 @@ fun SmartTalkScreen(onBack: () -> Unit) {
         val data = res.data
         if (res.resultCode == android.app.Activity.RESULT_OK && data != null) {
             InternalAudio.start(context, res.resultCode, data, clip = true)
-            toast(context, "이제 영상을 보다가 알림에서 [방금 ${ClipGrabber.SECONDS}초 가져오기]를 누르세요")
+            toast(context, if (android.provider.Settings.canDrawOverlays(context)) "영상을 보다가 화면 위 [⏪${ClipGrabber.SECONDS}초] 버튼을 누르세요"
+                else "영상을 보다가 알림에서 [방금 ${ClipGrabber.SECONDS}초 가져오기]를 누르세요")
         } else toast(context, "영상 소리 듣기를 허용하지 않았습니다")
     }
     val notifLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+    var askedOverlay by remember { mutableStateOf(false) }
     fun startClip() {
         if (android.os.Build.VERSION.SDK_INT < 29) { toast(context, "영상 소리 가져오기는 안드로이드 10 이상에서 됩니다"); return }
         if (AppSettings.smartTheirLangId == AppSettings.smartMyLangId) { m.errorMessage = "왼쪽과 오른쪽 언어가 같습니다."; return }
+        // 영상 위 버튼을 띄우려면 '다른 앱 위에 표시'. 한 번 물어보고, 허용하지 않으면 알림 버튼으로 진행
+        if (!android.provider.Settings.canDrawOverlays(context) && !askedOverlay) {
+            askedOverlay = true
+            toast(context, "'다른 앱 위에 표시'를 허용하면 영상 위에 버튼이 뜹니다. 허용 후 다시 눌러 주세요")
+            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:${context.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         withMic {
             PackManager.ensure(Lang.find(AppSettings.smartTheirLangId), Lang.find(AppSettings.smartMyLangId)) {
@@ -486,7 +496,7 @@ private fun ClipPanel() {
             when {
                 ClipGrabber.busy -> "가져오는 중…"
                 ClipGrabber.recording -> "● 녹음 중… 끝나면 [■ 녹음 끝]을 누르세요"
-                else -> "유튜브·인스타·X 등에서 영상을 보다가, 알림을 내려 [방금 ${ClipGrabber.SECONDS}초 가져오기]를 누르세요."
+                else -> "유튜브·인스타·X 등에서 영상을 보다가 화면 위 [⏪${ClipGrabber.SECONDS}초] 또는 [●] 버튼을 누르세요. (알림에도 같은 버튼이 있어요)"
             },
             fontSize = 13.sp, color = if (ClipGrabber.recording) Color(0xFFFF3B30) else MColors.secondaryText,
         )

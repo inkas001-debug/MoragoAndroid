@@ -30,6 +30,8 @@ object ClipGrabber {
     var busy by mutableStateOf(false)
     /** 마지막으로 가져온 문장 (알림에 표시) */
     var lastText by mutableStateOf("")
+    /** 가져오기에 성공할 때마다 +1 (영상 위 막대에 ✓·문장 잠깐 표시) */
+    var doneCount by androidx.compose.runtime.mutableIntStateOf(0)
     /** 알림 다시 그리기 */
     @Volatile var onStateChanged: (() -> Unit)? = null
 
@@ -103,6 +105,7 @@ object ClipGrabber {
                 text.isBlank() -> toast(app, "말소리를 알아듣지 못했습니다")
                 else -> {
                     lastText = text
+                    doneCount++
                     SmartTalkModel.load(app)
                     SmartTalkModel.addFromClip(text, their, my)
                     toast(app, "Smart Talk에 추가했습니다")
