@@ -1,5 +1,14 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FileCopy
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -139,6 +148,8 @@ object ConversationModel {
         if (i >= 0) { messages[i] = change(messages[i]); save() }
     }
 
+    fun delete(id: String) { messages.removeAll { it.id == id }; save() }
+
     fun deleteSelected() {
         messages.removeAll { it.id in selected }
         selected.clear(); save()
@@ -185,6 +196,7 @@ fun ConversationScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(m.messages, key = { it.id }) { msg ->
+                    var menu by remember { mutableStateOf(false) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (m.selecting) {
                             Icon(if (msg.id in m.selected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
@@ -198,10 +210,12 @@ fun ConversationScreen(onBack: () -> Unit) {
                             Modifier.weight(0.88f)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(if (msg.mine) MColors.bubble else Color.White)
-                                .combinedClickable(onClick = {
-                                    if (m.selecting) { if (msg.id in m.selected) m.selected.remove(msg.id) else m.selected.add(msg.id) }
-                                    else Unit
-                                })
+                                .combinedClickable(
+                                    onClick = {
+                                        if (m.selecting) { if (msg.id in m.selected) m.selected.remove(msg.id) else m.selected.add(msg.id) }
+                                    },
+                                    onLongClick = { if (!m.selecting) menu = true },
+                                )
                                 .padding(12.dp),
                         ) {
                             WaveText(msg.original, speaking = Speaker.speakingId == "o-${msg.id}", fontSize = 15.sp,
@@ -211,6 +225,7 @@ fun ConversationScreen(onBack: () -> Unit) {
                             WaveText(msg.translated, speaking = Speaker.speakingId == msg.id, fontSize = 15.sp, fontWeight = FontWeight.Medium,
                                 color = if (msg.translated.startsWith("⚠️")) Color.Red else Color(0xFF1C1C1E),
                                 onWave = if (m.selecting || bad) null else ({ m.speak(msg) }))
+                            ConvMenu(msg, menu) { menu = false }
                         }
                         if (!msg.mine) Spacer(Modifier.weight(0.12f))
                     }
@@ -281,5 +296,25 @@ fun DeleteBar(allSelected: Boolean, hasSelection: Boolean, onExit: () -> Unit, o
             Icon(Icons.Filled.Delete, null, tint = if (hasSelection) Color.Red else MColors.secondaryText)
             Text(" 삭제", color = if (hasSelection) Color.Red else MColors.secondaryText)
         }
+    }
+}
+
+@Composable
+private fun ConvMenu(msg: ConvMessage, open: Boolean, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+        DropdownMenuItem(text = { Text("원문 복사") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null, tint = MColors.purple) }, onClick = {
+            onDismiss(); cm.setPrimaryClip(android.content.ClipData.newPlainText("Morago", msg.original)); toast(context, "원문을 복사했습니다")
+        })
+        DropdownMenuItem(text = { Text("번역 복사") }, leadingIcon = { Icon(Icons.Filled.FileCopy, null, tint = MColors.purple) }, onClick = {
+            onDismiss(); cm.setPrimaryClip(android.content.ClipData.newPlainText("Morago", msg.translated)); toast(context, "번역을 복사했습니다")
+        })
+        DropdownMenuItem(text = { Text("모두 복사") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null, tint = MColors.purple) }, onClick = {
+            onDismiss(); cm.setPrimaryClip(android.content.ClipData.newPlainText("Morago", msg.original + "\n" + msg.translated)); toast(context, "복사했습니다")
+        })
+        DropdownMenuItem(text = { Text("삭제", color = Color(0xFFFF3B30)) }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = MColors.purple) }, onClick = {
+            onDismiss(); ConversationModel.delete(msg.id)
+        })
     }
 }
