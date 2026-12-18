@@ -39,6 +39,15 @@ class MainActivity : ComponentActivity() {
         com.inkas001.morago.core.InternalAudio.setAppVisible(true)
     }
 
+    override fun onDestroy() {
+        // 뒤로 가기로 앱을 완전히 닫으면 내부 소리 받기도 끔
+        if (isFinishing && com.inkas001.morago.core.InternalAudio.running) {
+            InterpreterModel.stop()
+            com.inkas001.morago.core.InternalAudio.stop(this)
+        }
+        super.onDestroy()
+    }
+
     override fun onStop() {
         com.inkas001.morago.core.InternalAudio.setAppVisible(false)
         super.onStop()

@@ -296,6 +296,13 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         view.visibility = android.view.View.GONE
     }
 
+    /** 최근 앱 목록에서 Morago를 밀어서 닫으면 소리 받기도 끔 */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        main.post { InterpreterModel.stopFromService(); TypeInput.stopMic() }
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         capturing = false
         try { record?.stop() } catch (_: Exception) {}

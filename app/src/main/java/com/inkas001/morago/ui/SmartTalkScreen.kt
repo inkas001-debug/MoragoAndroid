@@ -270,7 +270,14 @@ fun SmartTalkScreen(onBack: () -> Unit) {
         }
     }
     val clipOn = InternalAudio.running && InternalAudio.clipMode
-    DisposableEffect(Unit) { onDispose { m.cancel(); Speaker.stop(); m.selecting = false; m.selected.clear() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            m.cancel(); Speaker.stop(); m.selecting = false; m.selected.clear()
+            // Smart Talk 화면을 닫으면 영상 소리 듣기도 끔 (화면 회전은 제외)
+            val rotating = (context as? android.app.Activity)?.isChangingConfigurations == true
+            if (!rotating && InternalAudio.running && InternalAudio.clipMode) InternalAudio.stop(context)
+        }
+    }
     val listState = rememberLazyListState()
     val last = m.messages.lastOrNull()
     LaunchedEffect(m.messages.size, last?.replies?.size, m.listening) {
