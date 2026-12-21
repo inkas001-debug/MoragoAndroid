@@ -309,7 +309,14 @@ object InterpreterModel {
     private var committedText = ""
 
     /** 새로 받은 글자에서 '아직 확정 안 한 부분'이 시작하는 위치 */
-    private fun alignStart(text: String): Int {
+    private fun alignStart(text: String): Int = snapWord(text, alignRaw(text))
+    /** 확정한 곳이 단어 중간이면(예: organiz|ations) 그 단어 끝까지 건너뜀 */
+    private fun snapWord(text: String, pos: Int): Int {
+        var p = pos.coerceIn(0, text.length)
+        if (!their.isCjk) while (p in 1 until text.length && text[p - 1].isLetterOrDigit() && text[p].isLetterOrDigit()) p++
+        return p
+    }
+    private fun alignRaw(text: String): Int {
         if (committed == 0 || committedText.isEmpty()) return 0
         if (text.startsWith(committedText)) return committedText.length
         // 앞부분이 바뀌었으면: 확정한 글자의 끝부분을 찾아서 그 뒤부터
