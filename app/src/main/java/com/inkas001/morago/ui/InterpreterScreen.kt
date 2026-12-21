@@ -457,7 +457,9 @@ object InterpreterModel {
         if (partialBusy) { partialPending = id to text; return }
         partialBusy = true
         partialJob = appScope.launch {
-            val t = try { MlTranslate.translate(text, their, my) } catch (e: Exception) { null }
+            val t = try {
+                if (TranslationService.translationEngine == null) deviceTranslate(text, their, my) else MlTranslate.translate(text, their, my)
+            } catch (e: Exception) { null }
             if (t != null) update(id) { if (!it.final) it.copy(translated = t) else it }
             partialBusy = false
             partialPending?.let { (pid, ptext) -> partialPending = null; translatePartial(pid, ptext) }
@@ -498,7 +500,7 @@ object InterpreterModel {
         val engine0 = TranslationService.translationEngine
         if (engine0 != null && !typed) reserveSpeak(id)   // 읽는 순서 자리 잡기
         appScope.launch {
-            val ml = try { MlTranslate.translate(text, from, to) } catch (e: Exception) { null }
+            val ml = try { if (engine0 == null) deviceTranslate(text, from, to) else MlTranslate.translate(text, from, to) } catch (e: Exception) { null }
             val engine = engine0
             if (engine != null) {
                 if (ml != null) update(id) { it.copy(translated = ml) }
@@ -533,6 +535,13 @@ object InterpreterModel {
                 } else update(id) { it.copy(translated = NEED_PACK) }
             }
         }
+    }
+
+    /** AI 없을 때: 영어는 군말·반복을 빼고 번역, 한국어는 띄어쓰기·말투(~습니다)를 다듬음 */
+    private suspend fun deviceTranslate(text: String, from: Lang, to: Lang): String {
+        val src = if (from.id == "en") TextPolish.englishBefore(text) else text
+        val out = MlTranslate.translate(src, from, to)
+        return if (to.id == "ko") TextPolish.koreanAfter(out) else out
     }
 
     private fun looksLikeNoise(original: String, translated: String): Boolean {
