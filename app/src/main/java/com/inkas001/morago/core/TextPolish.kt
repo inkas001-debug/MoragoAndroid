@@ -44,19 +44,25 @@ object TextPolish {
         t = t.replace(Regex("""수(있|없)"""), "수 $1")
         // 문장 끝 '~다.' → '~습니다/~ㅂ니다'
         t = Regex("""([\uAC00-\uD7A3])다(?=\s*(?:[.!]|$))""").replace(t) { m -> endPolite(m.groupValues[1][0]) ?: m.value }
-        // ~이야/~야 → ~이에요/~예요
-        t = Regex("""([\uAC00-\uD7A3])(이)?야(?=\s*(?:[.!?]|$))""").replace(t) { m ->
+        // ~이야 → ~이에요 (받침 있는 말 뒤만: 거짓이야 → 거짓이에요. '분야' 같은 낱말은 그대로)
+        t = Regex("""([\uAC00-\uD7A3])이야(?=\s*(?:[.!?]|$))""").replace(t) { m ->
             val prev = m.groupValues[1][0]
-            if (m.groupValues[2].isNotEmpty()) "${prev}이에요" else if (jong(prev) == 0) "${prev}예요" else "${prev}이에요"
+            if (jong(prev) != 0) "${prev}이에요" else m.value
         }
-        // 반말 끝 → ~요: 고마워 → 고마워요, 거짓이야 → 거짓이에요
-        t = Regex("""([\uAC00-\uD7A3])(?=\s*(?:[.!?]|$))""").replace(t) { m -> politeBanmal(m.groupValues[1][0]) ?: m.value }
+        // 반말 끝 → ~요 (확실한 형태만): 고마워 → 고마워요, 했어 → 했어요, 할게 → 할게요
+        t = Regex("""([\uAC00-\uD7A3])([\uAC00-\uD7A3])(?=\s*(?:[.!?]|$))""").replace(t) { m ->
+            val prev = m.groupValues[1][0]; val last = m.groupValues[2][0]
+            if (politeBanmal(prev, last)) "$prev${last}요" else m.value
+        }
         return t
     }
 
-    private fun politeBanmal(c: Char): String? = when (c) {
-        '워', '줘', '해', '와', '봐', '돼', '어', '아', '지', '게', '네', '래', '대' -> "${c}요"
-        else -> null
+    private fun politeBanmal(prev: Char, last: Char): Boolean = when (last) {
+        '워', '줘', '봐', '돼' -> true                                  // 고마워, 해 줘, 봐, 돼
+        '어', '아', '지' -> jong(prev) == 20                             // 했어, 있어, 갔어, 했지 (ㅆ 받침 뒤)
+        '게' -> jong(prev) == 8                                         // 할게, 줄게
+        '네' -> jong(prev) == 20 || prev == '렇' || prev == '하'          // 했네, 그렇네
+        else -> false
     }
 
     private fun endPolite(c: Char): String? {
