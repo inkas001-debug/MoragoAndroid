@@ -453,6 +453,11 @@ object InterpreterModel {
 
     private fun finalize(text: String, typed: Boolean = false) {
         partialJob?.cancel()
+        if (!typed && text.none { it.isLetterOrDigit() }) {
+            val i = lines.indexOfLast { !it.final }
+            if (i >= 0) lines.removeAt(i)
+            return
+        }
         val i = liveIndex()
         val line = lines[i].copy(original = text, final = true, typed = typed,
             fromId = if (typed) their.id else "", toId = if (typed) my.id else "")
@@ -795,6 +800,11 @@ fun InterpreterScreen(onBack: () -> Unit) {
                 }
                 if (m.isRunning && m.engineLabel.isNotEmpty()) Text(m.engineLabel, color = MColors.secondaryText, fontSize = 11.sp,
                     modifier = Modifier.padding(bottom = 6.dp))
+                // AI 번역이 안 되고 있으면 이유를 계속 보여 줌
+                val aiProblem = if (AppSettings.aiRefine) (TranslationService.aiUnavailableReason() ?: TranslationService.lastAIError) else null
+                if (m.isRunning && aiProblem != null) Text("AI 번역 안 됨 · $aiProblem", color = Color(0xFFFF3B30), fontSize = 11.sp,
+                    maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                     CircleIcon(
                         if (m.speakOut) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, 38,

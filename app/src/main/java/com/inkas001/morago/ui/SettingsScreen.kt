@@ -1,5 +1,6 @@
 package com.inkas001.morago.ui
 
+import kotlinx.coroutines.launch
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -161,6 +162,18 @@ private fun AiSection() {
             }
             Text("키는 이 태블릿 안에만 암호화해서 저장됩니다.", fontSize = 12.sp, color = MColors.secondaryText,
                 modifier = Modifier.padding(top = 6.dp))
+            var testResult by remember { mutableStateOf<String?>(null) }
+            var testing by remember { mutableStateOf(false) }
+            OutlinedButton(onClick = {
+                testing = true; testResult = null
+                com.inkas001.morago.ui.appScope.launch {
+                    testResult = com.inkas001.morago.core.TranslationService.testAI(); testing = false
+                }
+            }, enabled = !testing, modifier = Modifier.padding(top = 8.dp)) { Text(if (testing) "시험 중…" else "AI 연결 시험") }
+            testResult?.let {
+                Text(it, fontSize = 13.sp, color = if (it.startsWith("✓")) MColors.purple else Color(0xFFFF3B30),
+                    modifier = Modifier.padding(top = 6.dp))
+            }
         }
         Divider()
         val limits = listOf(0, 20_000, 50_000, 100_000, 300_000)

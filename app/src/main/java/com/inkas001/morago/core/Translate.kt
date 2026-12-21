@@ -222,12 +222,12 @@ object TranslationService {
     /** 제한 시간 안에 끝나면 결과, 아니면 null */
     suspend fun <T> within(ms: Long, block: suspend () -> T): T? =
         try {
-            withTimeoutOrNull(ms) { block() }.also { if (it == null) lastAIError = "AI 응답이 ${ms / 1000}초 넘게 없습니다" }
+            withTimeoutOrNull(ms) { block() }.also { if (it == null) lastAIError = "AI 응답이 ${ms / 1000}초 넘게 없습니다" else lastAIError = null }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (e: Exception) { lastAIError = e.message ?: e.javaClass.simpleName; null }
 
     /** 마지막 AI 실패 이유 (화면에 알려 주기용) */
-    @Volatile var lastAIError: String? = null
+    var lastAIError by androidx.compose.runtime.mutableStateOf<String?>(null)
 
     /** AI 번역을 켰는데 못 쓰는 이유 (쓸 수 있으면 null) */
     fun aiUnavailableReason(): String? {
@@ -239,6 +239,22 @@ object TranslationService {
             AppSettings.aiRepliesOnly -> "설정에서 'AI는 추천 답변에만'이 켜져 있어 번역은 기기 번역만 씁니다"
             else -> null
         }
+    }
+
+    /** 설정의 [AI 연결 시험]: 걸린 시간과 결과 또는 오류 */
+    suspend fun testAI(): String {
+        val e = AppSettings.refineEngine
+        if (!AppSettings.hasKey(e)) return "✗ ${e.title} API 키가 없습니다"
+        val t0 = System.currentTimeMillis()
+        return try {
+            val out = withTimeoutOrNull(20000) {
+                aiTranslate("Thank you for coming today. Let's get started.", Lang.find("en"), Lang.find("ko"), emptyList(), e)
+            }
+            val ms = System.currentTimeMillis() - t0
+            if (out == null) "✗ 20초 동안 응답이 없습니다 (${e.title} · ${e.defaultModel})"
+            else "✓ ${"%.1f".format(ms / 1000f)}초 · ${e.title} · ${e.defaultModel}\n$out"
+        } catch (ex: kotlinx.coroutines.CancellationException) { throw ex
+        } catch (ex: Exception) { "✗ ${ex.message ?: ex.javaClass.simpleName}\n(${e.title} · ${e.defaultModel})" }
     }
 
     /** AI 가 '뜻 없는 소리'라고 판단했을 때 돌려주는 표시 */
