@@ -1,5 +1,6 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.material.icons.filled.Save
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -421,7 +422,16 @@ object InterpreterModel {
     }
 
     fun originalText() = lines.filter { it.original.isNotBlank() }.joinToString("\n") { it.original }
-    fun exportText() = lines.filter { it.original.isNotBlank() }.joinToString("\n\n") { "${it.original}\n${it.translated}" }
+    /** 대본처럼: 시간 순서대로 한 줄씩, 원문 아래에 번역 */
+    fun exportText(): String {
+        val head = "Morago 동시통역 · ${AppSettings.theirLang.name} → ${AppSettings.myLang.name} · " +
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.KOREA).format(java.util.Date())
+        val body = lines.filter { it.original.isNotBlank() }.joinToString("\n\n") { l ->
+            val t = l.translated.takeIf { it.isNotBlank() && !it.startsWith("⚠️") } ?: "(번역 없음)"
+            "${l.original.trim()}\n${t.trim()}"
+        }
+        return head + "\n\n" + body + "\n"
+    }
 }
 
 // MARK: - 동시통역 화면 (세로: 위 원문 / 아래 번역 · 가로: 왼쪽 원문 / 오른쪽 번역)
@@ -433,6 +443,13 @@ fun InterpreterScreen(onBack: () -> Unit) {
     val withMic = rememberWithMic { m.errorMessage = "마이크 권한을 허용해야 통역할 수 있습니다." }
     var controlsVisible by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
+    val saveLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) try {
+            context.contentResolver.openOutputStream(uri)?.use { it.write(m.exportText().toByteArray()) }
+            toast(context, "대본으로 저장했습니다")
+        } catch (e: Exception) { toast(context, "저장하지 못했습니다") }
+    }
     val view = LocalView.current
 
     // 내부 소리 통역은 화면을 떠나도 다른 앱 위에서 계속
@@ -627,6 +644,10 @@ fun InterpreterScreen(onBack: () -> Unit) {
                                 cm.setPrimaryClip(ClipData.newPlainText("Morago", m.originalText()))
                                 toast(context, "원문을 복사했습니다")
                             })
+                            DropdownMenuItem(text = { Text("대본으로 저장 (.txt)") }, leadingIcon = { Icon(Icons.Filled.Save, null) }, onClick = {
+                                menuOpen = false
+                                saveLauncher.launch("Morago_" + java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.KOREA).format(java.util.Date()) + ".txt")
+                            })
                             DropdownMenuItem(text = { Text("내보내기") }, leadingIcon = { Icon(Icons.Filled.Share, null) }, onClick = {
                                 menuOpen = false
                                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.exportText())
@@ -666,10 +687,12 @@ private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compo
     val state = rememberLazyListState()
     // 위 칸: 음성 자막만 / 아래 칸: 음성 번역 + 입력한 문장 카드
     // 번역(동시통역) 중에는 입력한 문장 카드를 숨기고 동시통역 화면으로만 보여 줌
-    val lines = if (original || m.isRunning) m.lines.filter { !it.typed } else m.lines.toList()
+    val ordered = if (original || m.isRunning) m.lines.filter { !it.typed } else m.lines.toList()
+    // 아래(번역) 칸은 새 번역이 맨 위, 이전 번역은 아래로 밀려 내려감
+    val lines = if (original) ordered else ordered.asReversed()
     val lastVoiceId = m.lines.lastOrNull { !it.typed }?.id
-    LaunchedEffect(lines.size, lines.lastOrNull()?.original, lines.lastOrNull()?.translated) {
-        if (lines.isNotEmpty()) state.animateScrollToItem(lines.size - 1)
+    LaunchedEffect(ordered.size, ordered.lastOrNull()?.original, ordered.lastOrNull()?.translated) {
+        if (lines.isNotEmpty()) state.animateScrollToItem(if (original) lines.size - 1 else 0)
     }
     Box(modifier) {
         if (lines.isEmpty()) {
