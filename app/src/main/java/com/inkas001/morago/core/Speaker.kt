@@ -180,11 +180,15 @@ object Speaker {
      * 통역 대기줄에 넣기.
      * adaptive: 긴 문장(+10%/+20%), 밀린 줄(+10%) 만큼 빨리, 최대 +25%. 3줄 이상 밀리면 오래된 줄은 건너뜀.
      */
-    fun enqueue(text: String, lang: Lang, id: String, adaptive: Boolean = true, onSkip: (() -> Unit)? = null) {
+    /** 읽기를 기다리는 줄 수 / 지금 읽는 중 */
+    val waiting: Int get() = queue.size
+    val busy: Boolean get() = active
+
+    fun enqueue(text: String, lang: Lang, id: String, adaptive: Boolean = true, noSkip: Boolean = false, onSkip: (() -> Unit)? = null) {
         val clean = text.trim()
         if (clean.isEmpty()) return
         queue.addLast(Item(id, clean, lang, AppSettings.speechRate, adaptive, onSkip))
-        while (queue.size > MAX_WAITING) queue.removeFirst().onSkip?.invoke()
+        if (!noSkip) while (queue.size > MAX_WAITING) queue.removeFirst().onSkip?.invoke()
         if (!active) next()
     }
 
@@ -203,6 +207,7 @@ object Speaker {
         if (item.adaptive && queue.isNotEmpty()) factor *= 1.1f
         factor = factor.coerceAtMost(1.25f)
         applyVoice(t, item.lang, item.rate * factor)
+        lastAdaptive = item.adaptive
         val wasActive = active
         active = true
         speakingId = item.id
@@ -210,9 +215,12 @@ object Speaker {
         t.speak(item.text, TextToSpeech.QUEUE_FLUSH, Bundle(), "q${System.nanoTime()}")
     }
 
+    private var lastAdaptive = false
     private fun finished() {
         speakingId?.let { id -> onItemDone?.invoke(id) }
-        if (queue.isNotEmpty()) next() else {
+        // 통역 줄 사이에는 0.2초 쉼
+        if (queue.isNotEmpty() && lastAdaptive) main.postDelayed({ if (active) next() }, 200)
+        else if (queue.isNotEmpty()) next() else {
             active = false
             speakingId = null
             onSpeakingChanged?.invoke(false)

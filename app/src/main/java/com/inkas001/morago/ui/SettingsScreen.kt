@@ -92,8 +92,8 @@ fun SettingsScreen(onBack: () -> Unit, openSetup: () -> Unit = {}) {
                         ToggleRow("읽어 주는 동안 듣기 멈춤", "스피커로 들을 때 번역 음성이 다시 마이크로 들어가지 않게 합니다.",
                             s.pauseWhileSpeaking) { s.updatePauseWhileSpeaking(it) }
                         Divider()
-                        ToggleRow("긴 문장 빨리 나누기 (영어)", "and·but·쉼표 같은 안전한 곳에서 먼저 번역합니다.",
-                            s.smartSplit) { s.updateSmartSplit(it) }
+                        ToggleRow("다 듣고 번역 (동시통역)", "말이 멈출 때까지 듣고 한 문장씩 번역합니다. 더 자연스럽지만 조금 늦습니다.",
+                            s.waitFull) { s.updateWaitFull(it) }
                     }
                 }
                 item {

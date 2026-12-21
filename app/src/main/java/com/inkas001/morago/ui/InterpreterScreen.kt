@@ -205,6 +205,8 @@ object InterpreterModel {
         Speaker.onItemDone = null
         partialJob?.cancel()
         partialBusy = false; partialPending = null; committed = 0
+        pauseJob?.cancel(); carryJob?.cancel(); carry = ""; lastText = ""
+        speakOrder.clear(); speakReady.clear(); summarizing = false
         isRunning = false
         preparing = false
         // 끝나지 않은 줄 정리
@@ -221,7 +223,7 @@ object InterpreterModel {
     }
 
     /** 음성 자막만 지우기 (입력한 문장은 남김) */
-    fun clear() { Speaker.stop(); lines.removeAll { !it.typed } }
+    fun clear() { Speaker.stop(); speakOrder.clear(); speakReady.clear(); carry = ""; lines.removeAll { !it.typed } }
 
     /** 모두 지우기 */
     fun clearAll() { Speaker.stop(); lines.clear(); save() }
@@ -322,19 +324,68 @@ object InterpreterModel {
         return -1
     }
 
+    // ---- 다 듣고 번역 ----
+    private var pauseJob: Job? = null
+    private var lastText = ""
+    /** 짧게 잘린 조각: 다음 말과 합쳐서 번역 */
+    private var carry = ""
+    private var carryJob: Job? = null
+    private fun join(a: String, b: String): String =
+        if (a.isBlank()) b.trim() else if (b.isBlank()) a.trim() else if (their.isCjk) a.trim() + b.trim() else a.trim() + " " + b.trim()
+    private fun isShort(t: String) = if (their.isCjk) t.length < 6 else t.trim().split(Regex("\\s+")).size < 3
+    private fun endsSentence(t: String) = t.trimEnd().lastOrNull()?.let { it in ".?!。？！" } == true
+    private fun takeCarry(): String { val c = carry; carry = ""; carryJob?.cancel(); return c }
+
+    /** 확정할 문장: 짧은 조각이면 잠깐 들고 있다가 다음 말과 합침 */
+    private fun commit(textIn: String, allowHold: Boolean) {
+        val full = join(takeCarry(), textIn)
+        if (full.isBlank()) return
+        if (allowHold && AppSettings.waitFull && isShort(full) && !endsSentence(full)) {
+            carry = full
+            val i = liveIndex(); lines[i] = lines[i].copy(original = full)
+            carryJob = appScope.launch {
+                delay(2500)
+                if (carry.isNotBlank() && isRunning) finalize(takeCarry())
+            }
+            return
+        }
+        finalize(full)
+    }
+
     private fun partial(text: String) {
         if (text.length < committed) committed = 0   // 인식기가 앞부분을 고쳤으면 처음부터
+        lastText = text
         var rest = text.substring(committed)
-        // 끝난 문장은 바로 한 줄로 확정해서 번역·읽기 (말이 계속 이어져도 멈추지 않게)
-        while (true) {
-            val cut = cutPoint(rest)
-            if (cut <= 0) break
-            val sentence = rest.substring(0, cut).trim()
-            if (sentence.isNotEmpty()) finalize(sentence)
-            committed += cut
-            rest = rest.substring(cut)
+        if (AppSettings.waitFull) {
+            // 다 듣고: 아주 긴 말만 문장 끝에서 미리 끊고, 나머지는 말이 0.8초 멈추면 확정
+            val longLimit = if (their.isCjk) 60 else 160
+            while (rest.length > longLimit) {
+                val cut = cutPoint(rest)
+                if (cut <= 0) break
+                commit(rest.substring(0, cut).trim(), allowHold = false)
+                committed += cut
+                rest = rest.substring(cut)
+            }
+            pauseJob?.cancel()
+            pauseJob = appScope.launch {
+                delay(800)
+                if (!isRunning) return@launch
+                val r = if (lastText.length >= committed) lastText.substring(committed).trim() else ""
+                committed = lastText.length
+                commit(r, allowHold = true)
+            }
+        } else {
+            // 빠르게: 끝난 문장은 바로 한 줄로 확정해서 번역·읽기
+            while (true) {
+                val cut = cutPoint(rest)
+                if (cut <= 0) break
+                val sentence = rest.substring(0, cut).trim()
+                if (sentence.isNotEmpty()) finalize(sentence)
+                committed += cut
+                rest = rest.substring(cut)
+            }
         }
-        val live = rest.trim()
+        val live = join(carry, rest)
         if (live.isEmpty()) return
         val i = liveIndex()
         lines[i] = lines[i].copy(original = live)
@@ -358,9 +409,10 @@ object InterpreterModel {
 
     /** 인식기가 문장(구간)을 끝냈을 때: 아직 줄로 만들지 않은 나머지만 확정 */
     private fun final(text: String) {
+        pauseJob?.cancel()
         val rest = if (text.length >= committed) text.substring(committed).trim() else text.trim()
-        committed = 0
-        if (rest.isNotEmpty()) finalize(rest)
+        committed = 0; lastText = ""
+        if (rest.isNotEmpty() || carry.isNotBlank()) commit(rest, allowHold = true)
         else {
             val i = lines.indexOfLast { !it.final }
             if (i >= 0 && lines[i].original.isBlank()) lines.removeAt(i)
@@ -378,20 +430,27 @@ object InterpreterModel {
         lines[i] = line
         val id = line.id
         val from = their; val to = my
-        val context = lines.filter { it.final && it.id != id }.takeLast(3).map { it.original }
+        // 앞 문장 5개: 원문 → 번역 (말투·용어를 맞추고 주제를 알아내도록)
+        val context = lines.filter { it.final && !it.typed && it.id != id && it.translated.isNotBlank() && !it.translated.startsWith("⚠️") }
+            .takeLast(5).map { "${it.original} → ${it.translated}" }
+        val engine0 = TranslationService.translationEngine
+        if (engine0 != null && !typed) reserveSpeak(id)   // 읽는 순서 자리 잡기
         appScope.launch {
             val ml = try { MlTranslate.translate(text, from, to) } catch (e: Exception) { null }
-            val engine = TranslationService.translationEngine
+            val engine = engine0
             if (engine != null) {
                 if (ml != null) update(id) { it.copy(translated = ml) }
-                val ai = async { TranslationService.within(12000) { TranslationService.aiTranslate(text, from, to, context, engine,
-                    short = AppSettings.aiShort && !typed) } }
-                val fast = withTimeoutOrNull(3000) { ai.await() }
+                val short = !typed && (AppSettings.aiShort || (AppSettings.aiAuto && backlog() >= 2))
+                val ai = async { TranslationService.within(12000) { TranslationService.aiTranslate(text, from, to, context, engine, short = short) } }
+                // AI 번역만 읽기: 최대 5초 기다림
+                val fast = withTimeoutOrNull(5000) { ai.await() }
                 if (!fast.isNullOrBlank()) {
                     update(id) { it.copy(translated = fast) }
-                    speak(id, fast)
+                    if (typed) speak(id, fast) else readyToSpeak(id, fast)
                 } else {
-                    if (ml != null) speak(id, ml)
+                    // 5초 넘음: 기기 번역으로 대신 읽기 (이미 많이 밀렸으면 건너뜀)
+                    if (typed) { if (ml != null) speak(id, ml) }
+                    else readyToSpeak(id, if (ml != null && backlog() < 3) ml else "")
                     val late = ai.await()
                     if (!late.isNullOrBlank()) update(id) { it.copy(translated = late, aiLate = true) }
                     else if (ml == null) update(id) { it.copy(translated = "⚠️ 번역하지 못했습니다") }
@@ -402,6 +461,49 @@ object InterpreterModel {
                     speak(id, ml)
                 } else update(id) { it.copy(translated = NEED_PACK) }
             }
+        }
+    }
+
+    // ---- AI 번역을 순서대로 읽기 ----
+    private val speakOrder = mutableListOf<String>()
+    private val speakReady = mutableMapOf<String, String>()
+    private var summarizing = false
+    /** 밀린 정도: 읽기 대기 + AI 답 기다리는 줄 */
+    private fun backlog() = Speaker.waiting + speakOrder.size
+    private fun reserveSpeak(id: String) { if (speakOut && isRunning) speakOrder.add(id) }
+    private fun readyToSpeak(id: String, text: String) {
+        if (id !in speakOrder) return
+        speakReady[id] = text
+        pump()
+    }
+    private fun pump() {
+        if (summarizing) return
+        val ready = mutableListOf<Pair<String, String>>()
+        for (id in speakOrder) { ready.add(id to (speakReady[id] ?: break)) }
+        if (ready.isEmpty()) return
+        val engine = TranslationService.translationEngine
+        val texts = ready.filter { it.second.isNotBlank() }
+        // 많이 밀렸으면 준비된 줄들을 한 문장으로 짧게 요약해서 읽기
+        if (engine != null && Speaker.busy && texts.size >= 2 && Speaker.waiting + texts.size >= 3) {
+            ready.forEach { (id, _) -> speakOrder.remove(id); speakReady.remove(id) }
+            summarizing = true
+            val to = my
+            appScope.launch {
+                val sum = TranslationService.within(4000) { TranslationService.aiSummarize(texts.map { it.second }, to, engine) }
+                summarizing = false
+                if (isRunning && speakOut) {
+                    texts.dropLast(1).forEach { (id, _) -> update(id) { it.copy(skipped = true) } }
+                    val (lastId, lastText) = texts.last()
+                    Speaker.enqueue(sum?.takeIf { it.isNotBlank() } ?: lastText, to, lastId, adaptive = true, noSkip = true)
+                }
+                pump()
+            }
+            return
+        }
+        ready.forEach { (id, t) ->
+            speakOrder.remove(id); speakReady.remove(id)
+            if (t.isNotBlank() && speakOut && isRunning) Speaker.enqueue(t, my, id, adaptive = true, noSkip = true)
+            else update(id) { it.copy(skipped = true) }
         }
     }
 
@@ -638,6 +740,16 @@ fun InterpreterScreen(onBack: () -> Unit) {
                     Box {
                         CircleIcon(Icons.Filled.MoreHoriz, 38, Color.White, MColors.purple, onClick = { menuOpen = true })
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Column {
+                                    Text("다 듣고 번역")
+                                    Text("말이 멈출 때까지 듣고 한 문장씩", fontSize = 11.sp, color = MColors.secondaryText)
+                                } },
+                                leadingIcon = { Icon(if (AppSettings.waitFull) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                                    tint = if (AppSettings.waitFull) MColors.purple else MColors.secondaryText) },
+                                onClick = { AppSettings.updateWaitFull(!AppSettings.waitFull) },
+                            )
+                            HorizontalDivider()
                             DropdownMenuItem(text = { Text("원문 복사") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null) }, onClick = {
                                 menuOpen = false
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -1113,21 +1225,21 @@ private fun InterpreterAIChip() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Filled.AutoAwesome, null, tint = if (on) Color.White else MColors.secondaryText, modifier = Modifier.size(12.dp))
-            Text(if (on && s.aiShort) " AI·짧게" else " AI", fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            Text(when (s.aiMode) { 2 -> " AI·짧게"; 3 -> " AI·자동"; else -> " AI" }, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                 color = if (on) Color.White else MColors.secondaryText)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            fun choose(ai: Boolean, short: Boolean) {
+            fun choose(k: Int) {
                 open = false
-                if (ai && !s.hasKey(s.refineEngine)) { toast(context, "설정 → AI 번역에서 ${s.refineEngine.title} API 키를 넣어 주세요"); return }
-                s.updateAiRefine(ai)
-                if (ai) s.updateAiShort(short)
+                if (k != 0 && !s.hasKey(s.refineEngine)) { toast(context, "설정 → AI 번역에서 ${s.refineEngine.title} API 키를 넣어 주세요"); return }
+                s.setAiMode(k)
             }
-            val mode = if (!on) 0 else if (s.aiShort) 2 else 1
+            val mode = s.aiMode
             listOf(
                 Triple("AI 끄기", "기기 번역만 (무료)", 0),
                 Triple("AI 자세히", "빠짐없이 자연스럽게", 1),
                 Triple("AI 짧게", "핵심만 짧게 의역 · 바로 들을 수 있게", 2),
+                Triple("AI 자동 (추천)", "평소엔 자세히, 읽기가 밀리면 짧게", 3),
             ).forEach { (title, sub, k) ->
                 DropdownMenuItem(
                     text = {
@@ -1141,7 +1253,7 @@ private fun InterpreterAIChip() {
                         Icon(if (mode == k) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
                             tint = if (mode == k) MColors.purple else MColors.secondaryText)
                     },
-                    onClick = { choose(k != 0, k == 2) },
+                    onClick = { choose(k) },
                 )
             }
         }

@@ -193,11 +193,28 @@ object TranslationService {
             "${from.englishName} to ${to.englishName}. Output only the translation, natural and spoken-style, " +
             "with no explanations, quotes or notes. The text comes from speech recognition and may contain " +
             "misheard words; use the context to infer what was really said and translate that."
+        system += " From the earlier lines, work out what kind of content this is (topic, setting, who is talking to whom) " +
+            "and translate in a way that fits it; keep names and terms consistent with the earlier translations."
+        if (to.id == "ko") {
+            system += " Write natural spoken Korean in polite 해요체 by default. Omit subject pronouns such as 나, 너, 당신, 그, 그녀 " +
+                "wherever natural Korean would drop them, and paraphrase the way a Korean speaker would actually say it rather than " +
+                "translating word for word. Keep a subject only when leaving it out would make it unclear who did what."
+        }
         if (context.isNotEmpty()) {
-            system += "\nEarlier sentences, for context only (do not translate them):\n" + context.joinToString("\n") { "- $it" }
+            system += "\nEarlier lines, for context only (do not translate them):\n" + context.joinToString("\n") { "- $it" }
         }
         val out = AIClient.complete(engine, system, text, maxTokens = if (short) 200 else 400)
         AIUsage.record(text.length + 60)
+        return out
+    }
+
+    /** 밀린 번역 여러 줄을 한 문장으로 짧게 요약 (읽기 따라잡기) */
+    suspend fun aiSummarize(sentences: List<String>, lang: Lang, engine: Engine): String {
+        val system = "These are consecutive ${lang.englishName} sentences from a live interpretation that fell behind. " +
+            "Combine them into ONE short spoken ${lang.englishName} sentence that keeps the essential meaning. " +
+            "Output only that sentence." + if (lang.id == "ko") " Use polite 해요체 and drop unnecessary subject pronouns." else ""
+        val out = AIClient.complete(engine, system, sentences.joinToString("\n"), maxTokens = 150)
+        AIUsage.record(sentences.sumOf { it.length } + 60)
         return out
     }
 

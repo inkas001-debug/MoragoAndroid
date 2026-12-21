@@ -38,6 +38,10 @@ object AppSettings {
     var aiRefine by mutableStateOf(false); private set
     /** 동시통역 AI: 핵심만 짧게 의역 */
     var aiShort by mutableStateOf(false); private set
+    /** 동시통역 AI 자동: 평소 자세히, 읽기가 밀리면 짧게 */
+    var aiAuto by mutableStateOf(true); private set
+    /** 동시통역: 말이 멈출 때까지 다 듣고 번역 */
+    var waitFull by mutableStateOf(true); private set
     var refineEngine by mutableStateOf(Engine.GEMINI); private set
     var aiDailyLimit by mutableIntStateOf(0); private set
     /** AI 는 Smart Talk 추천 답변에만 사용 (번역은 무료 기기 번역) */
@@ -62,6 +66,8 @@ object AppSettings {
         myLangId = prefs.getString("myLang", "ko") ?: "ko"
         aiRefine = prefs.getBoolean("aiRefine", false)
         aiShort = prefs.getBoolean("aiShort", false)
+        aiAuto = prefs.getBoolean("aiAuto", true)
+        waitFull = prefs.getBoolean("waitFull", true)
         refineEngine = enumValue(prefs.getString("refineEngine", null), Engine.GEMINI)
         aiDailyLimit = prefs.getInt("aiDailyLimit", 0)
         aiRepliesOnly = prefs.getBoolean("aiRepliesOnly", false)
@@ -84,6 +90,14 @@ object AppSettings {
 
     fun updateTheirLang(id: String) { theirLangId = id; prefs.edit().putString("theirLang", id).apply() }
     fun updateMyLang(id: String) { myLangId = id; prefs.edit().putString("myLang", id).apply() }
+    fun updateAiAuto(on: Boolean) { aiAuto = on; prefs.edit().putBoolean("aiAuto", on).apply() }
+    fun updateWaitFull(on: Boolean) { waitFull = on; prefs.edit().putBoolean("waitFull", on).apply() }
+    /** 동시통역 AI 모드: 0 끄기 · 1 자세히 · 2 짧게 · 3 자동 */
+    val aiMode: Int get() = if (!aiRefine) 0 else if (aiAuto) 3 else if (aiShort) 2 else 1
+    fun setAiMode(mode: Int) {
+        updateAiRefine(mode != 0)
+        if (mode != 0) { updateAiShort(mode == 2); updateAiAuto(mode == 3) }
+    }
     fun updateAiShort(on: Boolean) { aiShort = on; prefs.edit().putBoolean("aiShort", on).apply() }
     fun updateAiRefine(on: Boolean) { aiRefine = on; prefs.edit().putBoolean("aiRefine", on).apply() }
     fun updateRefineEngine(e: Engine) { refineEngine = e; prefs.edit().putString("refineEngine", e.name).apply() }
