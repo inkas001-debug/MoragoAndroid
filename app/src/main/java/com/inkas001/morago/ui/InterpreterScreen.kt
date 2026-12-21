@@ -64,6 +64,10 @@ data class Line(
     val final: Boolean = false,
     val skipped: Boolean = false,
     val aiLate: Boolean = false,
+    /** AI 가 번역한 줄 (저장 파일에 [AI]/[기기] 표시) */
+    val byAI: Boolean = false,
+    /** 뜻 없는 소리로 판단: 번역·읽기 안 함 */
+    val noise: Boolean = false,
     /** 소리로 다 읽음 */
     val spoken: Boolean = false,
     /** 다 읽은 시각 (자막 창에서 조금 더 보여 준 뒤 지움) */
@@ -124,6 +128,7 @@ object InterpreterModel {
         isRunning = true
         preparing = true
         engineLabel = "내부 소리 음성인식 준비 중…"
+        checkAIOnStart()
         val app = context.applicationContext
         val list: List<() -> Hearing> = when (AppSettings.speechEngine) {
             SpeechEngine.VOSK -> listOf({ VoskPcmHearing(app) }, { MlKitPcmHearing() })
@@ -156,6 +161,7 @@ object InterpreterModel {
         isRunning = true
         preparing = true
         engineLabel = "음성인식 준비 중…"
+        checkAIOnStart()
         startJob?.cancel()
         startJob = appScope.launch { startFrom(context, candidates(context), 0) }
     }
@@ -332,22 +338,40 @@ object InterpreterModel {
     private var carryJob: Job? = null
     private fun join(a: String, b: String): String =
         if (a.isBlank()) b.trim() else if (b.isBlank()) a.trim() else if (their.isCjk) a.trim() + b.trim() else a.trim() + " " + b.trim()
-    private fun isShort(t: String) = if (their.isCjk) t.length < 6 else t.trim().split(Regex("\\s+")).size < 3
+    private val connectors = setOf("about", "and", "the", "to", "of", "a", "an", "for", "with", "in", "on", "at", "that",
+        "which", "but", "or", "so", "because", "his", "her", "their", "my", "your", "our", "is", "are", "was", "were", "be",
+        "from", "by", "as", "if", "than", "very", "really", "this", "these", "those", "who", "what", "when", "where")
+    /** 한두 단어짜리 조각 (마침표가 있어도: 음성인식이 쉼마다 마침표를 찍음) */
+    private fun isShort(t: String) = if (their.isCjk) t.trim().length < 8 else t.trim().split(Regex("\\s+")).size <= 3
     private fun endsSentence(t: String) = t.trimEnd().lastOrNull()?.let { it in ".?!。？！" } == true
-    private fun takeCarry(): String { val c = carry; carry = ""; carryJob?.cancel(); return c }
+    /** 이 문장은 아직 끝나지 않았다: 다음 말과 꼭 합쳐야 함 */
+    private fun needsMore(t: String): Boolean {
+        if (isShort(t)) return true
+        if (their.isCjk) return !endsSentence(t)
+        val last = t.trim().trimEnd('.', ',', ';', ':').split(Regex("\\s+")).lastOrNull()?.lowercase() ?: return false
+        return last in connectors || !endsSentence(t)
+    }
+    /** 이어지는 말로 시작 (소문자로 시작) */
+    private fun continues(t: String) = !their.isCjk && t.trimStart().firstOrNull()?.isLowerCase() == true
+    private fun takeCarry(): String { val c = carry; carry = ""; carryJob?.cancel(); carryChecked = false; return c }
+    /** 들고 있는 문장을 다음 말과 합칠지 이미 정했는지 */
+    private var carryChecked = false
 
-    /** 확정할 문장: 짧은 조각이면 잠깐 들고 있다가 다음 말과 합침 */
+    /** 확정할 문장: 끝나지 않은 문장이면 다음 말과 합치고, 끝난 문장도 1초는 이어지는지 지켜봄 */
     private fun commit(textIn: String, allowHold: Boolean) {
         val full = join(takeCarry(), textIn)
         if (full.isBlank()) return
-        if (allowHold && AppSettings.waitFull && isShort(full) && !endsSentence(full)) {
-            carry = full
-            val i = liveIndex(); lines[i] = lines[i].copy(original = full)
-            carryJob = appScope.launch {
-                delay(2500)
-                if (carry.isNotBlank() && isRunning) finalize(takeCarry())
+        if (allowHold && AppSettings.waitFull) {
+            val more = needsMore(full)
+            if (more || !their.isCjk) {
+                carry = full
+                val i = liveIndex(); lines[i] = lines[i].copy(original = full)
+                carryJob = appScope.launch {
+                    delay(if (more) 2500 else 1000)
+                    if (carry.isNotBlank() && isRunning) finalize(takeCarry())
+                }
+                return
             }
-            return
         }
         finalize(full)
     }
@@ -384,6 +408,11 @@ object InterpreterModel {
                 committed += cut
                 rest = rest.substring(cut)
             }
+        }
+        // 들고 있던 문장 뒤로 새 말이 오면: 이어지는 말이 아니면 들고 있던 문장을 먼저 번역
+        if (AppSettings.waitFull && carry.isNotBlank() && rest.isNotBlank() && !carryChecked) {
+            if (needsMore(carry) || continues(rest)) { carryChecked = true; carryJob?.cancel() }
+            else finalize(takeCarry())
         }
         val live = join(carry, rest)
         if (live.isEmpty()) return
@@ -444,23 +473,54 @@ object InterpreterModel {
                 val ai = async { TranslationService.within(12000) { TranslationService.aiTranslate(text, from, to, context, engine, short = short) } }
                 // AI 번역만 읽기: 최대 5초 기다림
                 val fast = withTimeoutOrNull(5000) { ai.await() }
-                if (!fast.isNullOrBlank()) {
-                    update(id) { it.copy(translated = fast) }
+                if (!fast.isNullOrBlank() && fast.trim() == TranslationService.NOISE && !typed) {
+                    // 뜻 없는 소리: 번역도 읽기도 안 함
+                    update(id) { it.copy(translated = "", noise = true, byAI = true) }
+                    readyToSpeak(id, "")
+                } else if (!fast.isNullOrBlank()) {
+                    update(id) { it.copy(translated = fast, byAI = true) }
                     if (typed) speak(id, fast) else readyToSpeak(id, fast)
                 } else {
+                    warnAI()
                     // 5초 넘음: 기기 번역으로 대신 읽기 (이미 많이 밀렸으면 건너뜀)
                     if (typed) { if (ml != null) speak(id, ml) }
                     else readyToSpeak(id, if (ml != null && backlog() < 3) ml else "")
                     val late = ai.await()
-                    if (!late.isNullOrBlank()) update(id) { it.copy(translated = late, aiLate = true) }
+                    if (!late.isNullOrBlank() && late.trim() == TranslationService.NOISE) update(id) { it.copy(translated = "", noise = true, byAI = true) }
+                    else if (!late.isNullOrBlank()) update(id) { it.copy(translated = late, aiLate = true, byAI = true) }
                     else if (ml == null) update(id) { it.copy(translated = "⚠️ 번역하지 못했습니다") }
                 }
             } else {
-                if (ml != null) {
+                if (ml != null && !typed && looksLikeNoise(text, ml)) {
+                    // AI 없음: 한두 단어인데 번역해도 그대로면 잘못 들린 소리로 봄
+                    update(id) { it.copy(translated = "", noise = true) }
+                } else if (ml != null) {
                     update(id) { it.copy(translated = ml) }
                     speak(id, ml)
                 } else update(id) { it.copy(translated = NEED_PACK) }
             }
+        }
+    }
+
+    private fun looksLikeNoise(original: String, translated: String): Boolean {
+        val clean = { s: String -> s.lowercase().replace(Regex("[\\p{Punct}\\s]+"), "") }
+        val words = original.trim().split(Regex("\\s+")).size
+        return !their.isCjk && words <= 2 && clean(original) == clean(translated)
+    }
+
+    /** AI 번역이 안 될 때 이유를 한 번 알려 줌 */
+    private var aiWarned = false
+    private fun warnAI() {
+        if (aiWarned) return
+        aiWarned = true
+        val msg = TranslationService.lastAIError ?: "AI 응답이 늦어 기기 번역으로 대신 읽었습니다"
+        appContext?.let { android.widget.Toast.makeText(it, "AI 번역: $msg", android.widget.Toast.LENGTH_LONG).show() }
+    }
+    private fun checkAIOnStart() {
+        aiWarned = false
+        TranslationService.lastAIError = null
+        TranslationService.aiUnavailableReason()?.let { r ->
+            appContext?.let { android.widget.Toast.makeText(it, r, android.widget.Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -529,8 +589,13 @@ object InterpreterModel {
         val head = "Morago 동시통역 · ${AppSettings.theirLang.name} → ${AppSettings.myLang.name} · " +
             java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.KOREA).format(java.util.Date())
         val body = lines.filter { it.original.isNotBlank() }.joinToString("\n\n") { l ->
-            val t = l.translated.takeIf { it.isNotBlank() && !it.startsWith("⚠️") } ?: "(번역 없음)"
-            "${l.original.trim()}\n${t.trim()}"
+            val t = when {
+                l.noise -> "(뜻 없는 소리로 보고 번역하지 않음)"
+                l.translated.isBlank() || l.translated.startsWith("⚠️") -> "(번역 없음)"
+                else -> l.translated.trim()
+            }
+            val mark = if (l.noise) "" else if (l.byAI) " [AI]" else " [기기]"
+            "${l.original.trim()}\n$t$mark"
         }
         return head + "\n\n" + body + "\n"
     }
@@ -859,7 +924,7 @@ private fun LineMenu(line: Line, open: Boolean, onDismiss: () -> Unit) {
 @Composable
 private fun VoiceLine(line: Line, original: Boolean, current: Boolean) {
     val m = InterpreterModel
-    val text = if (original) line.original else line.translated
+    val text = if (original) line.original else if (line.noise) "· · ·" else line.translated
     if (text.isBlank()) return
     var menu by remember { mutableStateOf(false) }
     val speaking = Speaker.speakingId == line.id

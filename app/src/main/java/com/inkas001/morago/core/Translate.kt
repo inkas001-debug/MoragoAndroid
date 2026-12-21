@@ -200,6 +200,7 @@ object TranslationService {
                 "wherever natural Korean would drop them, and paraphrase the way a Korean speaker would actually say it rather than " +
                 "translating word for word. Keep a subject only when leaving it out would make it unclear who did what."
         }
+        system += " If the text is only noise, a meaningless fragment or words that make no sense even with the context, output exactly: -"
         if (context.isNotEmpty()) {
             system += "\nEarlier lines, for context only (do not translate them):\n" + context.joinToString("\n") { "- $it" }
         }
@@ -220,7 +221,28 @@ object TranslationService {
 
     /** 제한 시간 안에 끝나면 결과, 아니면 null */
     suspend fun <T> within(ms: Long, block: suspend () -> T): T? =
-        try { withTimeoutOrNull(ms) { block() } } catch (e: Exception) { null }
+        try {
+            withTimeoutOrNull(ms) { block() }.also { if (it == null) lastAIError = "AI 응답이 ${ms / 1000}초 넘게 없습니다" }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) { lastAIError = e.message ?: e.javaClass.simpleName; null }
+
+    /** 마지막 AI 실패 이유 (화면에 알려 주기용) */
+    @Volatile var lastAIError: String? = null
+
+    /** AI 번역을 켰는데 못 쓰는 이유 (쓸 수 있으면 null) */
+    fun aiUnavailableReason(): String? {
+        if (!AppSettings.aiRefine) return null
+        val e = AppSettings.refineEngine
+        return when {
+            !AppSettings.hasKey(e) -> "${e.title} API 키가 없어 AI 번역을 쓰지 않습니다 (설정 → AI 번역)"
+            !AIUsage.underLimit() -> "오늘 AI 사용 한도에 도달해 기기 번역만 씁니다 (설정 → AI 번역)"
+            AppSettings.aiRepliesOnly -> "설정에서 'AI는 추천 답변에만'이 켜져 있어 번역은 기기 번역만 씁니다"
+            else -> null
+        }
+    }
+
+    /** AI 가 '뜻 없는 소리'라고 판단했을 때 돌려주는 표시 */
+    const val NOISE = "-"
 
     /** AI(있으면 제한 시간) → 실패하면 구글 기기 번역 */
     suspend fun translate(text: String, from: Lang, to: Lang, aiTimeoutMs: Long = 6000, context: List<String> = emptyList()): String? {
