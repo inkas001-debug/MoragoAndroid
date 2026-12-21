@@ -210,7 +210,7 @@ object InterpreterModel {
         Speaker.onSpeakingChanged = null
         Speaker.onItemDone = null
         partialJob?.cancel()
-        partialBusy = false; partialPending = null; committed = 0
+        partialBusy = false; partialPending = null; committed = 0; committedText = ""
         pauseJob?.cancel(); carryJob?.cancel(); carry = ""; lastText = ""
         speakOrder.clear(); speakReady.clear(); summarizing = false
         isRunning = false
@@ -305,6 +305,25 @@ object InterpreterModel {
 
     /** 지금 인식 구간에서 이미 줄로 확정한 글자 수 (긴 말이 끝나지 않을 때 문장 단위로 끊기) */
     private var committed = 0
+    /** 이미 줄로 확정한 앞부분 글자 (인식기가 앞부분을 고쳐도 단어 중간에서 잘리지 않게) */
+    private var committedText = ""
+
+    /** 새로 받은 글자에서 '아직 확정 안 한 부분'이 시작하는 위치 */
+    private fun alignStart(text: String): Int {
+        if (committed == 0 || committedText.isEmpty()) return 0
+        if (text.startsWith(committedText)) return committedText.length
+        // 앞부분이 바뀌었으면: 확정한 글자의 끝부분을 찾아서 그 뒤부터
+        val tail = committedText.takeLast(24).trim()
+        if (tail.length >= 6) {
+            val i = text.indexOf(tail)
+            if (i >= 0) return i + tail.length
+        }
+        // 못 찾으면 비슷한 위치에서, 단어 중간이면 단어 끝까지 건너뜀
+        var p = minOf(committed, text.length)
+        if (!their.isCjk) while (p in 1 until text.length && text[p - 1].isLetterOrDigit() && text[p].isLetterOrDigit()) p++
+        return p
+    }
+    private fun setCommitted(text: String, pos: Int) { committed = pos; committedText = text.substring(0, pos.coerceIn(0, text.length)) }
     private var partialBusy = false
     private var partialPending: Pair<String, String>? = null
 
@@ -377,9 +396,10 @@ object InterpreterModel {
     }
 
     private fun partial(text: String) {
-        if (text.length < committed) committed = 0   // 인식기가 앞부분을 고쳤으면 처음부터
+        val start = alignStart(text)
+        setCommitted(text, start)
         lastText = text
-        var rest = text.substring(committed)
+        var rest = text.substring(start)
         if (AppSettings.waitFull) {
             // 다 듣고: 아주 긴 말만 문장 끝에서 미리 끊고, 나머지는 말이 0.8초 멈추면 확정
             val longLimit = if (their.isCjk) 60 else 160
@@ -387,15 +407,16 @@ object InterpreterModel {
                 val cut = cutPoint(rest)
                 if (cut <= 0) break
                 commit(rest.substring(0, cut).trim(), allowHold = false)
-                committed += cut
+                setCommitted(text, committed + cut)
                 rest = rest.substring(cut)
             }
             pauseJob?.cancel()
             pauseJob = appScope.launch {
                 delay(800)
                 if (!isRunning) return@launch
-                val r = if (lastText.length >= committed) lastText.substring(committed).trim() else ""
-                committed = lastText.length
+                val t = lastText
+                val r = t.substring(alignStart(t)).trim()
+                setCommitted(t, t.length)
                 commit(r, allowHold = true)
             }
         } else {
@@ -405,7 +426,7 @@ object InterpreterModel {
                 if (cut <= 0) break
                 val sentence = rest.substring(0, cut).trim()
                 if (sentence.isNotEmpty()) finalize(sentence)
-                committed += cut
+                setCommitted(text, committed + cut)
                 rest = rest.substring(cut)
             }
         }
@@ -439,8 +460,8 @@ object InterpreterModel {
     /** 인식기가 문장(구간)을 끝냈을 때: 아직 줄로 만들지 않은 나머지만 확정 */
     private fun final(text: String) {
         pauseJob?.cancel()
-        val rest = if (text.length >= committed) text.substring(committed).trim() else text.trim()
-        committed = 0; lastText = ""
+        val rest = text.substring(alignStart(text)).trim()
+        committed = 0; committedText = ""; lastText = ""
         if (rest.isNotEmpty() || carry.isNotBlank()) commit(rest, allowHold = true)
         else {
             val i = lines.indexOfLast { !it.final }
