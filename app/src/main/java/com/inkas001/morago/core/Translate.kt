@@ -208,6 +208,8 @@ object TranslationService {
                 "the way a Korean speaker would actually say it rather than translating word for word. Keep a subject only when " +
                 "leaving it out would make it unclear who did what."
         }
+        system += " Never add meaning, opinions, praise or facts that are not in the text; if a fragment is unclear, translate " +
+            "only what is clearly said, briefly."
         system += " If the text is only noise, a meaningless fragment or words that make no sense even with the context, output exactly: -"
         if (context.isNotEmpty()) {
             system += "\nEarlier lines, for context only (do not translate them):\n" + context.joinToString("\n") { "- $it" }

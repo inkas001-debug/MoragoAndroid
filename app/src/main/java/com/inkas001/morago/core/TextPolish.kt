@@ -44,7 +44,19 @@ object TextPolish {
         t = t.replace(Regex("""수(있|없)"""), "수 $1")
         // 문장 끝 '~다.' → '~습니다/~ㅂ니다'
         t = Regex("""([\uAC00-\uD7A3])다(?=\s*(?:[.!]|$))""").replace(t) { m -> endPolite(m.groupValues[1][0]) ?: m.value }
+        // ~이야/~야 → ~이에요/~예요
+        t = Regex("""([\uAC00-\uD7A3])(이)?야(?=\s*(?:[.!?]|$))""").replace(t) { m ->
+            val prev = m.groupValues[1][0]
+            if (m.groupValues[2].isNotEmpty()) "${prev}이에요" else if (jong(prev) == 0) "${prev}예요" else "${prev}이에요"
+        }
+        // 반말 끝 → ~요: 고마워 → 고마워요, 거짓이야 → 거짓이에요
+        t = Regex("""([\uAC00-\uD7A3])(?=\s*(?:[.!?]|$))""").replace(t) { m -> politeBanmal(m.groupValues[1][0]) ?: m.value }
         return t
+    }
+
+    private fun politeBanmal(c: Char): String? = when (c) {
+        '워', '줘', '해', '와', '봐', '돼', '어', '아', '지', '게', '네', '래', '대' -> "${c}요"
+        else -> null
     }
 
     private fun endPolite(c: Char): String? {

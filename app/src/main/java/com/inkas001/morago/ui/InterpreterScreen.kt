@@ -409,7 +409,7 @@ object InterpreterModel {
         var rest = text.substring(start)
         if (AppSettings.waitFull) {
             // 다 듣고: 아주 긴 말만 문장 끝에서 미리 끊고, 나머지는 말이 0.8초 멈추면 확정
-            val longLimit = if (their.isCjk) 60 else 160
+            val longLimit = if (their.isCjk) 80 else 220
             while (rest.length > longLimit) {
                 val cut = cutPoint(rest)
                 if (cut <= 0) break
@@ -481,8 +481,10 @@ object InterpreterModel {
     /** 입력칸에서 넣은 문장을 한 줄로 추가 (번역·AI·읽기는 음성과 같음) */
     fun addTyped(text: String) { finalize(text, typed = true); save() }
 
-    private fun finalize(text: String, typed: Boolean = false) {
+    private fun finalize(textIn: String, typed: Boolean = false) {
         partialJob?.cancel()
+        // 앞에 남은 쉼표·마침표 지우기 (", Alabama" → "Alabama")
+        val text = if (typed) textIn else textIn.trimStart(' ', ',', '.', ';', ':', '?', '!', '、', '。').trim()
         if (!typed && text.none { it.isLetterOrDigit() }) {
             val i = lines.indexOfLast { !it.final }
             if (i >= 0) lines.removeAt(i)
@@ -540,7 +542,13 @@ object InterpreterModel {
     /** AI 없을 때: 영어는 군말·반복을 빼고 번역, 한국어는 띄어쓰기·말투(~습니다)를 다듬음 */
     private suspend fun deviceTranslate(text: String, from: Lang, to: Lang): String {
         val src = if (from.id == "en") TextPolish.englishBefore(text) else text
-        val out = MlTranslate.translate(src, from, to)
+        var out = MlTranslate.translate(src, from, to)
+        // 기기 번역이 번역하지 못하고 그대로 돌려주면: 쉼표·and 에서 나눠서 다시 번역
+        if (out.trim().equals(src.trim(), ignoreCase = true) && src.trim().split(Regex("\\s+")).size > 3) {
+            val parts = src.split(Regex(""",\s+|\s+(?=and\s|but\s|because\s|so\s|which\s)""")).filter { it.isNotBlank() }
+            if (parts.size > 1) out = parts.map { p -> try { MlTranslate.translate(p.trim(), from, to) } catch (e: Exception) { p } }
+                .joinToString(" ")
+        }
         return if (to.id == "ko") TextPolish.koreanAfter(out) else out
     }
 
