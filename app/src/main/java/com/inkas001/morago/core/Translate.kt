@@ -198,9 +198,15 @@ object TranslationService {
         system += " From the earlier lines, work out what kind of content this is (topic, setting, who is talking to whom) " +
             "and translate in a way that fits it; keep names and terms consistent with the earlier translations."
         if (to.id == "ko") {
-            system += " Write natural spoken Korean in polite 해요체 by default. Omit subject pronouns such as 나, 너, 당신, 그, 그녀 " +
-                "wherever natural Korean would drop them, and paraphrase the way a Korean speaker would actually say it rather than " +
-                "translating word for word. Keep a subject only when leaving it out would make it unclear who did what."
+            system += if (short)
+                " Write in short, casual-polite Korean 해요체 (~요), keeping only the core point."
+            else
+                " Choose the Korean speech level that fits the content, as a Korean interpreter would: for news, reports, lectures, " +
+                "speeches and formal statements use 합쇼체 (~습니다/~입니다); for vlogs, dramas, interviews and everyday conversation use " +
+                "polite 해요체 (~요). Keep the same speech level from line to line unless the content clearly changes."
+            system += " Omit subject pronouns such as 나, 너, 당신, 그, 그녀 wherever natural Korean would drop them, and paraphrase " +
+                "the way a Korean speaker would actually say it rather than translating word for word. Keep a subject only when " +
+                "leaving it out would make it unclear who did what."
         }
         system += " If the text is only noise, a meaningless fragment or words that make no sense even with the context, output exactly: -"
         if (context.isNotEmpty()) {
@@ -215,7 +221,7 @@ object TranslationService {
     suspend fun aiSummarize(sentences: List<String>, lang: Lang, engine: Engine): String {
         val system = "These are consecutive ${lang.englishName} sentences from a live interpretation that fell behind. " +
             "Combine them into ONE short spoken ${lang.englishName} sentence that keeps the essential meaning. " +
-            "Output only that sentence." + if (lang.id == "ko") " Use polite 해요체 and drop unnecessary subject pronouns." else ""
+            "Output only that sentence." + if (lang.id == "ko") " Use short casual-polite 해요체 (~요) and drop unnecessary subject pronouns." else ""
         val out = AIClient.complete(engine, system, sentences.joinToString("\n"), maxTokens = 150)
         AIUsage.record(sentences.sumOf { it.length } + 60)
         return out
