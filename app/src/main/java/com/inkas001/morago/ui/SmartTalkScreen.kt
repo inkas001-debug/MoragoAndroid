@@ -479,8 +479,7 @@ private fun SmartSourceToggle(internal: Boolean, enabled: Boolean, onChange: (Bo
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(label, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg)
-                Icon(if (v) Icons.Filled.SpeakerPhone else Icons.AutoMirrored.Filled.VolumeUp, null,
-                    tint = fg, modifier = Modifier.padding(start = 2.dp).size(15.dp))
+                EarIcon(v, fg, 16, Modifier.padding(start = 2.dp))
             }
         }
     }

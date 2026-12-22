@@ -1,5 +1,7 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.foundation.text.appendInlineContent
 import android.Manifest
 import android.content.Context
@@ -284,4 +286,19 @@ fun WaveText(
     )
     Text(annotated, inlineContent = inline, fontSize = fontSize, fontWeight = fontWeight,
         color = if (speaking) MColors.blue else color, modifier = modifier)
+}
+
+/** 듣기 소스 아이콘: Ex = 귀, In = 귀 + 작은 폰 (기기 안 소리) */
+@Composable
+fun EarIcon(internal: Boolean, tint: Color, size: Int, modifier: Modifier = Modifier) {
+    Box(modifier.size(size.dp)) {
+        Icon(Icons.Filled.Hearing, if (internal) "내부 소리" else "외부 소리", tint = tint, modifier = Modifier.fillMaxSize())
+        if (internal) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).size((size * 0.55f).dp).clip(RoundedCornerShape(2.dp))
+                    .background(if (tint == Color.White) MColors.purple else Color.White),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.PhoneAndroid, null, tint = tint, modifier = Modifier.fillMaxSize()) }
+        }
+    }
 }

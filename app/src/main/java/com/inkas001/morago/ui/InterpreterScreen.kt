@@ -1,5 +1,7 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -740,7 +742,7 @@ object InterpreterModel {
 // MARK: - 동시통역 화면 (세로: 위 원문 / 아래 번역 · 가로: 왼쪽 원문 / 오른쪽 번역)
 
 @Composable
-fun InterpreterScreen(onBack: () -> Unit) {
+fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}) {
     val context = LocalContext.current
     val m = InterpreterModel
     val withMic = rememberWithMic { m.errorMessage = "마이크 권한을 허용해야 통역할 수 있습니다." }
@@ -937,6 +939,17 @@ fun InterpreterScreen(onBack: () -> Unit) {
                     maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(26.dp)) {
+                    // 사진 번역 (홈의 사진 번역 화면). 통역 중에는 흐리게, 못 누름
+                    Box(Modifier.alpha(if (m.isRunning) 0.35f else 1f)) {
+                        CircleIcon(Icons.Filled.CameraAlt, 38, Color(0xFFF2F2F2), MColors.purple, onClick = {
+                            if (!m.isRunning) {
+                                // 동시통역 언어를 그대로 넘김
+                                AppSettings.updatePhotoSourceLang(AppSettings.theirLangId)
+                                AppSettings.updatePhotoTargetLang(AppSettings.myLangId)
+                                openPhoto()
+                            }
+                        })
+                    }
                     CircleIcon(
                         if (m.speakOut) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, 38,
                         Color(0xFFF2F2F2), if (m.speakOut) MColors.purple else MColors.secondaryText,
@@ -1250,8 +1263,7 @@ private fun SourceToggle() {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
-                Icon(if (internal) Icons.Filled.SpeakerPhone else Icons.AutoMirrored.Filled.VolumeUp, null,
-                    tint = fg, modifier = Modifier.padding(start = 2.dp).size(14.dp))
+                EarIcon(internal, fg, 15, Modifier.padding(start = 2.dp))
             }
         }
     }
