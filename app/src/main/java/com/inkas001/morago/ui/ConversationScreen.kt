@@ -419,20 +419,10 @@ private fun FaceHalf(mine: Boolean, withMic: (() -> Unit) -> Unit) {
     val listState = rememberLazyListState()
     LaunchedEffect(m.messages.size) { listState.scrollToItem(0) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            LangChip(langId, { if (mine) AppSettings.updateConvMyLang(it) else AppSettings.updateConvTheirLang(it) },
-                enabled = m.listeningSide == null)
-            Spacer(Modifier.weight(1f))
-            // 마이크 (누르면 듣기, 듣는 중이면 끝내기)
-            Box(
-                Modifier.size(58.dp).clip(CircleShape).background(if (listening) Color(0xFFFF3B30) else MColors.purple)
-                    .clickable(enabled = m.listeningSide == null || listening) {
-                        if (listening) m.finish() else withMic { m.toggle(context, mine = mine) }
-                    },
-                contentAlignment = Alignment.Center,
-            ) { Icon(if (listening) Icons.Filled.Stop else Icons.Filled.Mic, "말하기", tint = Color.White, modifier = Modifier.size(28.dp)) }
-        }
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(top = 8.dp),
+        // 언어는 가운데 선 쪽
+        LangChip(langId, { if (mine) AppSettings.updateConvMyLang(it) else AppSettings.updateConvTheirLang(it) },
+            enabled = m.listeningSide == null)
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (listening) item {
                 Text(m.partial.ifBlank { "듣고 있어요…" }, fontSize = 22.sp, color = MColors.secondaryText)
@@ -456,6 +446,16 @@ private fun FaceHalf(mine: Boolean, withMic: (() -> Unit) -> Unit) {
                         onWave = if (text.isBlank() || text.startsWith("⚠️")) null else ({ if (isOriginal) m.speakOriginal(msg) else m.speak(msg) }))
                 }
             }
+        }
+        // 마이크: 화면 가장자리 가운데 (위쪽 절반은 뒤집혀 있어 화면 맨 위 가운데)
+        Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(64.dp).clip(CircleShape).background(if (listening) Color(0xFFFF3B30) else MColors.purple)
+                    .clickable(enabled = m.listeningSide == null || listening) {
+                        if (listening) m.finish() else withMic { m.toggle(context, mine = mine) }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (listening) Icons.Filled.Stop else Icons.Filled.Mic, "말하기", tint = Color.White, modifier = Modifier.size(30.dp)) }
         }
     }
 }
