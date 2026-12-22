@@ -1,5 +1,8 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.ContentCopy
@@ -170,9 +173,16 @@ fun ConversationScreen(onBack: () -> Unit) {
     val listState = rememberLazyListState()
     LaunchedEffect(m.messages.size) { if (m.messages.isNotEmpty()) listState.animateScrollToItem(m.messages.size - 1) }
 
+    if (AppSettings.convFace) { FaceToFace(withMic); return }
+    var viewMenu by remember { mutableStateOf(false) }
+
     Column(Modifier.fillMaxSize().background(MColors.page)) {
         TopBar("대화 번역", onBack = { m.cancel(); onBack() }) {
             AIChip()
+            Box {
+                IconButton(onClick = { viewMenu = true }) { Icon(Icons.Filled.MoreHoriz, "보기") }
+                ViewModeMenu(viewMenu) { viewMenu = false }
+            }
             IconButton(onClick = { if (m.selecting) { m.selecting = false; m.selected.clear() } else { Speaker.stop(); m.selecting = true } },
                 enabled = m.messages.isNotEmpty() || m.selecting) { Icon(Icons.Filled.EditNote, "편집") }
         }
@@ -318,5 +328,134 @@ private fun ConvMenu(msg: ConvMessage, open: Boolean, onDismiss: () -> Unit) {
         DropdownMenuItem(text = { Text("삭제", color = Color(0xFFFF3B30)) }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = MColors.purple) }, onClick = {
             onDismiss(); ConversationModel.delete(msg.id)
         })
+    }
+}
+
+/** 보기 방식: 대면 / 옆으로 나란히 */
+@Composable
+private fun ViewModeMenu(open: Boolean, onDismiss: () -> Unit) {
+    DropdownMenu(expanded = open, onDismissRequest = onDismiss) {
+        listOf(true to "대면", false to "옆으로 나란히").forEach { (face, label) ->
+            DropdownMenuItem(
+                text = { Text(label, fontWeight = if (AppSettings.convFace == face) FontWeight.Bold else FontWeight.Normal) },
+                leadingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Check, null, tint = if (AppSettings.convFace == face) MColors.purple else Color.Transparent,
+                            modifier = Modifier.size(18.dp))
+                        Icon(if (face) Icons.Filled.StayCurrentPortrait else Icons.Filled.StayCurrentLandscape, null,
+                            modifier = Modifier.padding(start = 6.dp).size(20.dp))
+                    }
+                },
+                onClick = { onDismiss(); Speaker.stop(); AppSettings.updateConvFace(face) },
+            )
+        }
+    }
+}
+
+/**
+ * 대면: 테이블에 놓고 마주 앉아 씀. 위쪽 절반은 180° 뒤집어 상대가 읽고, 아래쪽은 나.
+ * 각 절반은 자기 언어로: 최근 말이 맨 위에 크고 두껍게, 그 아래로 이전 말이 스크롤.
+ */
+@Composable
+private fun FaceToFace(withMic: (() -> Unit) -> Unit) {
+    val context = LocalContext.current
+    val m = ConversationModel
+    val view = androidx.compose.ui.platform.LocalView.current
+    // 세로 고정 + 화면 꺼짐 방지 (태블릿도 위아래로)
+    DisposableEffect(Unit) {
+        val act = context as? android.app.Activity
+        val before = act?.requestedOrientation
+        act?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        view.keepScreenOn = true
+        onDispose {
+            view.keepScreenOn = false
+            act?.requestedOrientation = before ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+    var menu by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().background(MColors.page).systemBarsPadding()) {
+        // 위쪽: 상대 (뒤집힘)
+        Box(Modifier.weight(1f).fillMaxWidth().rotate(180f)) {
+            FaceHalf(mine = false, withMic = withMic)
+        }
+        // 가운데 선 + 언어 바꾸기
+        Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
+            HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = Color(0xFFD1D1D6))
+            Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White)
+                .clickable(enabled = m.listeningSide == null) {
+                    val t = AppSettings.convTheirLangId
+                    AppSettings.updateConvTheirLang(AppSettings.convMyLangId); AppSettings.updateConvMyLang(t)
+                }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.SwapVert, "언어 바꾸기", tint = Color(0xFF1C1C1E))
+            }
+        }
+        // 아래쪽: 나
+        Box(Modifier.weight(1f).fillMaxWidth()) { FaceHalf(mine = true, withMic = withMic) }
+        // ⋯ / ✕
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White).clickable { menu = true },
+                    contentAlignment = Alignment.Center) { Icon(Icons.Filled.MoreHoriz, "메뉴") }
+                ViewModeMenu(menu) { menu = false }
+            }
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White)
+                .clickable { m.cancel(); Speaker.stop(); AppSettings.updateConvFace(false) },
+                contentAlignment = Alignment.Center) { Icon(Icons.Filled.Close, "대면 닫기") }
+        }
+    }
+}
+
+/** 대면의 한쪽 절반: 언어 · 말 목록(최근 말 위, 크고 두껍게) · 마이크 */
+@Composable
+private fun FaceHalf(mine: Boolean, withMic: (() -> Unit) -> Unit) {
+    val context = LocalContext.current
+    val m = ConversationModel
+    val langId = if (mine) AppSettings.convMyLangId else AppSettings.convTheirLangId
+    val lang = Lang.find(langId)
+    val listening = m.listeningSide == mine
+    // 최근 말이 맨 위
+    val items = m.messages.asReversed()
+    val listState = rememberLazyListState()
+    LaunchedEffect(m.messages.size) { listState.scrollToItem(0) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LangChip(langId, { if (mine) AppSettings.updateConvMyLang(it) else AppSettings.updateConvTheirLang(it) },
+                enabled = m.listeningSide == null)
+            Spacer(Modifier.weight(1f))
+            // 마이크 (누르면 듣기, 듣는 중이면 끝내기)
+            Box(
+                Modifier.size(58.dp).clip(CircleShape).background(if (listening) Color(0xFFFF3B30) else MColors.purple)
+                    .clickable(enabled = m.listeningSide == null || listening) {
+                        if (listening) m.finish() else withMic { m.toggle(context, mine = mine) }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Icon(if (listening) Icons.Filled.Stop else Icons.Filled.Mic, "말하기", tint = Color.White, modifier = Modifier.size(28.dp)) }
+        }
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (listening) item {
+                Text(m.partial.ifBlank { "듣고 있어요…" }, fontSize = 22.sp, color = MColors.secondaryText)
+            }
+            if (items.isEmpty() && !listening) item {
+                Text(if (mine) "마이크를 눌러 말하세요" else "Tap the mic to speak", fontSize = 22.sp, color = Color(0xFFC7C7CC),
+                    fontWeight = FontWeight.SemiBold)
+            }
+            itemsIndexed(items, key = { _, it -> it.id }) { i, msg ->
+                // 이 절반의 언어로: 이 언어로 말한 말이면 원문, 아니면 번역
+                val isOriginal = msg.fromId == langId
+                val text = if (isOriginal) msg.original else msg.translated
+                val key = if (isOriginal) "o-${msg.id}" else msg.id
+                val latest = i == 0
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(if (latest) Color.White else Color.Transparent).padding(horizontal = 12.dp, vertical = if (latest) 12.dp else 4.dp)) {
+                    WaveText(text, speaking = Speaker.speakingId == key,
+                        fontSize = if (latest) 26.sp else 17.sp,
+                        fontWeight = if (latest) FontWeight.Bold else FontWeight.Normal,
+                        color = if (latest) Color(0xFF1C1C1E) else Color(0xFF6C6C70),
+                        onWave = if (text.isBlank() || text.startsWith("⚠️")) null else ({ if (isOriginal) m.speakOriginal(msg) else m.speak(msg) }))
+                }
+            }
+        }
     }
 }

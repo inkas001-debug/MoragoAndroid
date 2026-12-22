@@ -152,6 +152,9 @@ object AppSettings {
     fun prefsAdd(key: String, add: Int) { prefs.edit().putInt(key, prefs.getInt(key, 0) + add).apply() }
 
     // Smart Talk / 대화 번역 언어
+    /** 대화 번역 보기: true = 대면(위쪽 뒤집힘), false = 옆으로 나란히 */
+    var convFace by mutableStateOf(false); private set
+    fun updateConvFace(on: Boolean) { convFace = on; prefs.edit().putBoolean("convFace", on).apply() }
     var convTheirLangId by mutableStateOf("ja"); private set
     var convMyLangId by mutableStateOf("ko"); private set
     var smartTheirLangId by mutableStateOf("ja"); private set
@@ -161,6 +164,7 @@ object AppSettings {
 
     fun loadMore() {
         convTheirLangId = prefs.getString("convTheirLang", "ja") ?: "ja"
+        convFace = prefs.getBoolean("convFace", false)
         convMyLangId = prefs.getString("convMyLang", "ko") ?: "ko"
         smartTheirLangId = prefs.getString("smartTheirLang", "ja") ?: "ja"
         smartMyLangId = prefs.getString("smartMyLang", "ko") ?: "ko"
