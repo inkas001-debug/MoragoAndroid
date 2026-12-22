@@ -748,7 +748,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(MColors.translationFill)
+            .background(Color.White)
             .pointerInput(Unit) {
                 detectTapGestures { pos ->
                     val edge = size.height * 0.16f
@@ -837,7 +837,7 @@ fun InterpreterScreen(onBack: () -> Unit) {
                 // 내부 소리일 때: 자막 창 띄우기 스위치만
                 if (m.internalMode && !m.isRunning) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)
-                        .clip(RoundedCornerShape(50)).background(Color.White).padding(start = 14.dp, end = 4.dp)) {
+                        .clip(RoundedCornerShape(50)).background(Color(0xFFF2F2F2)).padding(start = 14.dp, end = 4.dp)) {
                         Text("자막 창 띄우기", fontSize = 12.sp, color = Color(0xFF3A3A3C))
                         Switch(checked = AppSettings.floatingWindow, onCheckedChange = { AppSettings.updateFloatingWindow(it) },
                             modifier = Modifier.padding(start = 2.dp).scale(0.75f))
@@ -853,12 +853,12 @@ fun InterpreterScreen(onBack: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                     CircleIcon(
                         if (m.speakOut) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, 38,
-                        Color.White, if (m.speakOut) MColors.purple else MColors.secondaryText,
+                        Color(0xFFF2F2F2), if (m.speakOut) MColors.purple else MColors.secondaryText,
                         onClick = { m.speakOut = !m.speakOut; if (!m.speakOut) Speaker.stop() },
                     )
                     TranslateButton(running = m.isRunning, onClick = { startStop() })
                     Box {
-                        CircleIcon(Icons.Filled.MoreHoriz, 38, Color.White, MColors.purple, onClick = { menuOpen = true })
+                        CircleIcon(Icons.Filled.MoreHoriz, 38, Color(0xFFF2F2F2), MColors.purple, onClick = { menuOpen = true })
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
                                 text = { Column {
