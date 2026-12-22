@@ -28,6 +28,21 @@ object TextPolish {
         return t.replaceFirstChar { if (it.isLowerCase()) it.uppercaseChar() else it }
     }
 
+    /** 한자(중국 글자)가 들어 있는지 */
+    fun hasHan(t: String) = t.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+
+    private val fillerWords = setOf("uh", "uhh", "um", "umm", "erm", "hmm", "ah", "oh", "eh", "like", "well", "so", "okay", "ok",
+        "right", "yeah", "yes", "and", "but", "i", "think", "mean", "you", "know", "huh", "mm", "mhm")
+    /** 영어 군말만 있는 줄인지 ("Uh, you know?", "Like?", "I think.") */
+    fun isEnglishFillerOnly(text: String): Boolean {
+        val w = text.lowercase().split(Regex("[^a-z']+")).filter { it.isNotEmpty() }
+        if (w.isEmpty() || w.size > 4) return false
+        if (!w.all { it in fillerWords }) return false
+        // 'you'·'i'·'and' 같은 단어만 따로 있으면 군말로 보지 않음: 군말 표현이 하나라도 있어야 함
+        val j = w.joinToString(" ")
+        return Regex("""\b(uh+|um+|erm|hmm|ah|oh|eh|huh|mm|mhm|like|well|you know|i mean|i think)\b""").containsMatchIn(j)
+    }
+
     // ---- 한글 받침 ----
     private fun isHangul(c: Char) = c in '\uAC00'..'\uD7A3'
     private fun jong(c: Char) = (c - '\uAC00') % 28

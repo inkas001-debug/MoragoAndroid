@@ -491,6 +491,11 @@ object InterpreterModel {
             return
         }
         val i = liveIndex()
+        // 군말만 있는 줄 ("Uh, you know?", "Like?"): 번역도 읽기도 안 함
+        if (!typed && their.id == "en" && TextPolish.isEnglishFillerOnly(text)) {
+            lines[i] = lines[i].copy(original = text, final = true, translated = "", noise = true)
+            return
+        }
         val line = lines[i].copy(original = text, final = true, typed = typed,
             fromId = if (typed) their.id else "", toId = if (typed) my.id else "")
         lines[i] = line
@@ -502,14 +507,15 @@ object InterpreterModel {
         val engine0 = TranslationService.translationEngine
         if (engine0 != null && !typed) reserveSpeak(id)   // 읽는 순서 자리 잡기
         appScope.launch {
-            val ml = try { if (engine0 == null) deviceTranslate(text, from, to) else MlTranslate.translate(text, from, to) } catch (e: Exception) { null }
+            val ml = try { deviceTranslate(text, from, to) } catch (e: Exception) { null }
             val engine = engine0
             if (engine != null) {
                 if (ml != null) update(id) { it.copy(translated = ml) }
                 val short = !typed && (AppSettings.aiShort || (AppSettings.aiAuto && backlog() >= 2))
-                val ai = async { TranslationService.within(12000) { TranslationService.aiTranslate(text, from, to, context, engine, short = short) } }
-                // AI 번역만 읽기: 최대 5초 기다림
-                val fast = withTimeoutOrNull(5000) { ai.await() }
+                val ai = async { TranslationService.within(20000) { TranslationService.aiTranslate(text, from, to, context, engine, short = short) } }
+                // AI 번역만 읽기: 최대 5초 기다림 (첫 문장은 연결이 늦을 수 있어 8초)
+                val first = lines.none { it.final && it.byAI && it.id != id }
+                val fast = withTimeoutOrNull(if (first) 8000 else 5000) { ai.await() }
                 if (!fast.isNullOrBlank() && fast.trim() == TranslationService.NOISE && !typed) {
                     // 뜻 없는 소리: 번역도 읽기도 안 함
                     update(id) { it.copy(translated = "", noise = true, byAI = true) }
@@ -567,6 +573,7 @@ object InterpreterModel {
         appContext?.let { android.widget.Toast.makeText(it, "AI 번역: $msg", android.widget.Toast.LENGTH_LONG).show() }
     }
     private fun checkAIOnStart() {
+        TranslationService.warmUp()
         aiWarned = false
         TranslationService.lastAIError = null
         TranslationService.aiUnavailableReason()?.let { r ->

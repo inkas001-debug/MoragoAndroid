@@ -13,6 +13,7 @@ import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -210,12 +211,26 @@ object TranslationService {
         }
         system += " Never add meaning, opinions, praise or facts that are not in the text; if a fragment is unclear, translate " +
             "only what is clearly said, briefly."
+        system += " Speech recognition often glues the end of one sentence to the start of the next (e.g. \"the CEO of Microsoft. " +
+            "In recent days, central bankers urged...\"). Never join such unrelated pieces into one claim and never invent who said " +
+            "or did what: translate each piece on its own as it was said, and drop a dangling leftover phrase that has no meaning by itself."
+        system += " Fillers and backchannels (uh, um, you know, like, I mean, right, okay) are never translated; if the text is only those, output exactly: -"
+        if (to.id == "ko") system += " Write only in Hangul. Never output Chinese characters (Hanja/漢字) or any other script, except Latin letters for names, brands and abbreviations."
         system += " If the text is only noise, a meaningless fragment or words that make no sense even with the context, output exactly: -"
         if (context.isNotEmpty()) {
             system += "\nEarlier lines, for context only (do not translate them):\n" + context.joinToString("\n") { "- $it" }
         }
-        val out = AIClient.complete(engine, system, text, maxTokens = if (short) 200 else 400)
+        var out = AIClient.complete(engine, system, text, maxTokens = if (short) 200 else 400)
         AIUsage.record(text.length + 60)
+        // 한국어인데 한자가 섞이면(예: 내阁) 한 번 더 한글로만 고쳐 쓰게 함
+        if (to.id == "ko" && TextPolish.hasHan(out)) {
+            val fixed = try {
+                AIClient.complete(engine, "Rewrite this Korean text using only Hangul: replace every Chinese character (Hanja) " +
+                    "with the correct Korean word and change nothing else. Output only the rewritten text.", out, maxTokens = 400)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "" }
+            AIUsage.record(out.length + 40)
+            if (fixed.isNotBlank() && !TextPolish.hasHan(fixed)) out = fixed
+        }
         return out
     }
 
@@ -265,6 +280,15 @@ object TranslationService {
             else "✓ ${"%.1f".format(ms / 1000f)}초 · ${e.title} · ${e.defaultModel}\n$out"
         } catch (ex: kotlinx.coroutines.CancellationException) { throw ex
         } catch (ex: Exception) { "✗ ${ex.message ?: ex.javaClass.simpleName}\n(${e.title} · ${e.defaultModel})" }
+    }
+
+    /** 시작할 때 AI 연결을 미리 열어 둠 (첫 문장도 AI 번역이 제때 오도록) */
+    fun warmUp() {
+        val e = translationEngine ?: return
+        if (aiUnavailableReason() != null) return
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            try { withTimeoutOrNull(15000) { AIClient.complete(e, "Reply with: -", "ok", maxTokens = 5) } } catch (ex: Exception) { }
+        }
     }
 
     /** AI 가 '뜻 없는 소리'라고 판단했을 때 돌려주는 표시 */
