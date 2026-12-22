@@ -7,4 +7,10 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
     </style>
+    <!-- 다른 앱에서 'Morago 번역' 으로 불렀을 때 뜨는 작은 창 (뒤가 비쳐 보임) -->
+    <style name="Theme.Morago.Translucent" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
 </resources>

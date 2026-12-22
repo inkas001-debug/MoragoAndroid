@@ -1,5 +1,6 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.People
 import androidx.compose.ui.draw.alpha
@@ -842,6 +843,14 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
         m.load(context)
         if (!m.isRunning) m.internalMode = false   // 들어올 때는 항상 Ex(외부 소리)로 시작
     }
+    // 다른 앱에서 가져온 글: 입력 카드로 넣고 번역·답변 추천
+    LaunchedEffect(com.inkas001.morago.importText) {
+        val t = com.inkas001.morago.importText ?: return@LaunchedEffect
+        com.inkas001.morago.importText = null
+        if (m.isRunning) m.stop()
+        TypeInput.open = true
+        PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { m.addTyped(t) }
+    }
     if (askOverlay) {
         AlertDialog(
             onDismissRequest = { askOverlay = false },
@@ -1132,6 +1141,11 @@ private fun LineMenu(line: Line, open: Boolean, onDismiss: () -> Unit) {
         DropdownMenuItem(text = { Text("번역 복사") }, leadingIcon = { Icon(Icons.Filled.FileCopy, null, tint = MColors.purple) }, onClick = {
             onDismiss(); cm.setPrimaryClip(ClipData.newPlainText("Morago", line.translated)); toast(context, "번역을 복사했습니다")
         })
+        if (line.typed && line.translated.isNotBlank()) DropdownMenuItem(text = { Text("번역 보내기") }, leadingIcon = { Icon(Icons.Filled.Share, null, tint = MColors.purple) }, onClick = {
+            onDismiss()
+            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, line.translated), "보내기"))
+        })
         if (line.typed) DropdownMenuItem(text = { Text("답변 다시 만들기") }, leadingIcon = { Icon(Icons.Filled.Refresh, null, tint = MColors.purple) }, onClick = {
             onDismiss(); InterpreterModel.makeReplies(line.id); if (line.id !in InterpreterModel.repliesOpen) InterpreterModel.toggleReplies(line.id)
         })
@@ -1263,6 +1277,13 @@ private fun TypedReplies(line: Line) {
                     color = MColors.secondaryText, onWave = if (m.selecting) null else ({ m.speakMeaning(line.id, i, r, meaningLang) }))
                 if (r.reading.isNotBlank()) Text(r.reading, fontSize = 14.sp, color = MColors.purple.copy(alpha = 0.85f))
             }
+            // 이 답변을 채팅방으로 보내기
+            val ctx = LocalContext.current
+            Icon(Icons.Filled.Share, "보내기", tint = MColors.purple, modifier = Modifier.padding(start = 6.dp).size(30.dp)
+                .clip(RoundedCornerShape(50)).clickable(enabled = !m.selecting) {
+                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, r.text), "보내기"))
+                }.padding(5.dp))
         }
     }
 }

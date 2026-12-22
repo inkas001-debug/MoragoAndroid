@@ -1,5 +1,6 @@
 package com.inkas001.morago.core
 
+import kotlinx.coroutines.launch
 import android.content.Context
 import android.os.Bundle
 import android.os.Handler
@@ -166,7 +167,35 @@ object Speaker {
     }
 
     /** 하나만 바로 읽기 (앞에 읽던 것은 멈춤) */
+    private var aiJob: kotlinx.coroutines.Job? = null
+    private val aiScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
+
     fun speak(text: String, lang: Lang, rate: Float = AppSettings.speechRate, id: String? = null) {
+        // AI 음성이 켜져 있으면 자연스러운 목소리로 (실패·오프라인이면 폰 음성)
+        if (AiVoice.usable && text.isNotBlank()) { speakAi(text, lang, rate, id); return }
+        speakDevice(text, lang, rate, id)
+    }
+
+    private fun speakAi(text: String, lang: Lang, rate: Float, id: String?) {
+        queue.clear(); tts?.stop(); aiJob?.cancel(); AiVoice.stop()
+        active = true
+        val sid = id ?: "single"
+        speakingId = sid
+        onSpeakingChanged?.invoke(true)
+        aiJob = aiScope.launch {
+            val audio = kotlinx.coroutines.withTimeoutOrNull(8000) { AiVoice.synth(text) }
+            if (speakingId != sid) return@launch
+            if (audio == null) { speakDevice(text, lang, rate, id); return@launch }
+            try { AiVoice.play(audio.first, audio.second, (rate / AppSettings.speechRate.coerceAtLeast(0.1f)).coerceIn(0.5f, 2f)) } catch (_: Exception) {}
+            if (speakingId == sid) {
+                active = false; speakingId = null
+                onItemDone?.invoke(sid)
+                onSpeakingChanged?.invoke(false)
+            }
+        }
+    }
+
+    private fun speakDevice(text: String, lang: Lang, rate: Float = AppSettings.speechRate, id: String? = null) {
         val t = tts ?: return
         queue.clear()
         applyVoice(t, lang, rate)
@@ -229,6 +258,7 @@ object Speaker {
 
     fun stop() {
         queue.clear()
+        aiJob?.cancel(); aiJob = null; AiVoice.stop()
         tts?.stop()
         val was = active
         active = false

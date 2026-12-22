@@ -198,6 +198,25 @@ private fun VoiceSection() {
     val voices = remember(lang.id, Speaker.ready, s.ttsEngine) { Speaker.voices(lang) }
     var chosen by remember(lang.id, s.ttsEngine) { mutableStateOf(s.voiceName(lang.id)) }
     var filter by remember { mutableStateOf("전체") }
+    Section("AI 음성 (자연스러운 목소리)") {
+        val ctx = LocalContext.current
+        ToggleRow("AI 음성 사용", "입력 카드·답변 추천·대화 번역을 사람 같은 목소리로 읽습니다. Gemini 키가 필요하고, 문장마다 1~2초 늦습니다. " +
+            "동시통역 실시간 읽기와 오프라인일 때는 폰 음성을 씁니다.", s.aiVoice) {
+            if (it && !s.hasKey(com.inkas001.morago.core.Engine.GEMINI))
+                Toast.makeText(ctx, "AI 번역에서 Gemini API 키를 먼저 넣어 주세요", Toast.LENGTH_LONG).show()
+            else s.updateAiVoice(it)
+        }
+        if (s.aiVoice) {
+            Divider()
+            val names = com.inkas001.morago.core.AiVoice.voices
+            PickerRow("목소리", names.firstOrNull { it.first == s.aiVoiceName }?.let { "${it.first} (${it.second})" } ?: s.aiVoiceName,
+                names.map { "${it.first} (${it.second})" }) { i -> s.updateAiVoiceName(names[i].first) }
+            OutlinedButton(onClick = {
+                com.inkas001.morago.core.Speaker.speak(com.inkas001.morago.core.Speaker.sample(s.myLang), s.myLang, id = "ai-sample")
+            }, modifier = Modifier.padding(top = 6.dp)) { Text("들어보기") }
+            com.inkas001.morago.core.AiVoice.lastError?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFF3B30)) }
+        }
+    }
     Section("번역 음성") {
         if (engines.size > 1) {
             val names = listOf("폰 기본") + engines.map { it.label }

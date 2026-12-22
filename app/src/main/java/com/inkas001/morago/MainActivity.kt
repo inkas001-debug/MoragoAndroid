@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         com.inkas001.morago.core.TranslationMemory.init(this)
         JapaneseReading.warmUp()
         intent?.getStringExtra("open")?.let { openRoute = it }
+        intent?.getStringExtra("importText")?.let { importText = it }
         enableEdgeToEdge()
         setContent { MoragoTheme { MoragoApp() } }
     }
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra("open")?.let { openRoute = it }
+        intent.getStringExtra("importText")?.let { importText = it }
     }
 
     override fun onStart() {
@@ -62,6 +64,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** 다른 앱에서 가져온 글 (동시통역 입력 카드로) */
+var importText by androidx.compose.runtime.mutableStateOf<String?>(null)
+
 /** 알림에서 열 화면 */
 var openRoute by androidx.compose.runtime.mutableStateOf<String?>(null)
 
@@ -69,6 +74,10 @@ var openRoute by androidx.compose.runtime.mutableStateOf<String?>(null)
 fun MoragoApp() {
     val nav = rememberNavController()
     val appCtx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(importText) {
+        if (importText != null && AppSettings.setupDone && nav.currentDestination?.route != Route.INTERPRETER.path)
+            nav.navigate(Route.INTERPRETER.path) { popUpTo(Route.INTERPRETER.path) { inclusive = false }; launchSingleTop = true }
+    }
     androidx.compose.runtime.LaunchedEffect(openRoute) {
         val r = openRoute ?: return@LaunchedEffect
         openRoute = null

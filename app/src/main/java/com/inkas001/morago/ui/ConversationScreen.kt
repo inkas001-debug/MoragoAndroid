@@ -116,12 +116,64 @@ object ConversationModel {
 
     fun finish() { listener?.finishNow() }
 
+    // ---- 자동: 켜 두면 듣고 언어로 누구 말인지 구분 ----
+    var autoOn by mutableStateOf(false); private set
+    private var autoJob: kotlinx.coroutines.Job? = null
+
+    fun toggleAuto(context: Context) {
+        if (autoOn) { stopAuto(); return }
+        val method = AutoLang.method(context)
+        if (method == null) {
+            errorMessage = "자동 구분은 AI(Gemini 키)를 켜거나, 안드로이드 14 이상 기기에서 쓸 수 있습니다"
+            return
+        }
+        val my = Lang.find(AppSettings.convMyLangId); val their = Lang.find(AppSettings.convTheirLangId)
+        PackManager.ensure(their, my) { runAuto(context.applicationContext, method) }
+    }
+
+    private fun runAuto(context: Context, method: String) {
+        cancel(); Speaker.stop(); errorMessage = null
+        autoOn = true
+        autoJob = appScope.launch {
+            while (autoOn) {
+                val my = Lang.find(AppSettings.convMyLangId); val their = Lang.find(AppSettings.convTheirLangId)
+                // 읽어 주는 동안은 기다림
+                while (autoOn && Speaker.busy) kotlinx.coroutines.delay(150)
+                if (!autoOn) break
+                partial = ""
+                val heard = try {
+                    if (method == "ai") {
+                        val pcm = AutoLang.recordUtterance({ autoOn }) { level = it } ?: continue
+                        partial = "알아듣는 중…"
+                        AutoLang.transcribe(pcm, my, their)
+                    } else AutoLang.listenDevice(context, my, their, { partial = it }) { level = it }
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e
+                } catch (e: Exception) { errorMessage = e.message; kotlinx.coroutines.delay(1500); null }
+                partial = ""
+                if (!autoOn || heard == null) continue
+                val mine = heard.lang.id == my.id
+                val id = add(heard.text, mine, heard.lang, if (mine) their else my)
+                // 번역이 끝나고 읽기 시작할 때까지 잠깐 기다림 (읽는 소리를 다시 듣지 않게)
+                var w = 0
+                while (autoOn && w < 100 && messages.firstOrNull { it.id == id }?.translated == "번역 중…") { kotlinx.coroutines.delay(100); w++ }
+                kotlinx.coroutines.delay(300)
+            }
+        }
+    }
+
+    fun stopAuto() {
+        autoOn = false
+        autoJob?.cancel(); autoJob = null
+        partial = ""; level = 0f
+    }
+
     fun cancel() {
+        if (autoOn) stopAuto()
         listener?.stop()
         listeningSide = null; partial = ""; level = 0f
     }
 
-    private fun add(text: String, mine: Boolean, from: Lang, to: Lang) {
+    private fun add(text: String, mine: Boolean, from: Lang, to: Lang): String {
         val msg = ConvMessage(mine = mine, original = text, translated = "번역 중…", fromId = from.id, toId = to.id)
         messages.add(msg); save()
         val context = messages.takeLast(4).dropLast(1).map { it.original }
@@ -130,6 +182,7 @@ object ConversationModel {
             update(msg.id) { it.copy(translated = t ?: "⚠️ 번역하지 못했습니다") }
             if (t != null) messages.firstOrNull { it.id == msg.id }?.let { speak(it) }
         }
+        return msg.id
     }
 
     fun speak(m: ConvMessage) {
@@ -245,6 +298,7 @@ fun ConversationScreen(onBack: () -> Unit) {
             }
         }
         when {
+            m.autoOn -> AutoPanel()
             m.listeningSide != null -> ListeningPanel(
                 lang = if (m.listeningSide == true) Lang.find(AppSettings.convMyLangId) else Lang.find(AppSettings.convTheirLangId),
                 partial = m.partial, level = m.level, onTap = { m.finish() })
@@ -263,6 +317,11 @@ fun ConversationScreen(onBack: () -> Unit) {
                     MicButton(Lang.find(AppSettings.convMyLangId).name, MColors.purple, Color.White, Modifier.weight(1f)) {
                         withMic { m.toggle(context, mine = true) }
                     }
+                }
+                // 자동: 버튼 하나로, 언어를 듣고 누구 말인지 알아서
+                TextButton(onClick = { withMic { m.toggleAuto(context) } }, modifier = Modifier.padding(top = 4.dp)) {
+                    Icon(Icons.Filled.Hearing, null, tint = MColors.purple, modifier = Modifier.size(18.dp))
+                    Text("  자동 (언어로 알아서 구분)", color = MColors.purple, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -399,6 +458,14 @@ private fun FaceToFace(withMic: (() -> Unit) -> Unit) {
                 ViewModeMenu(menu) { menu = false }
             }
             Spacer(Modifier.weight(1f))
+            // 자동 (언어로 알아서 구분)
+            Row(Modifier.clip(RoundedCornerShape(50)).background(if (m.autoOn) Color(0xFFFF3B30) else Color.White)
+                .clickable { if (m.autoOn) m.stopAuto() else withMic { m.toggleAuto(context) } }
+                .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Hearing, null, tint = if (m.autoOn) Color.White else MColors.purple, modifier = Modifier.size(18.dp))
+                Text(if (m.autoOn) "  자동 끄기" else "  자동", color = if (m.autoOn) Color.White else MColors.purple, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.weight(1f))
             Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White)
                 .clickable { m.cancel(); Speaker.stop(); AppSettings.updateConvFace(false) },
                 contentAlignment = Alignment.Center) { Icon(Icons.Filled.Close, "대면 닫기") }
@@ -424,8 +491,8 @@ private fun FaceHalf(mine: Boolean, withMic: (() -> Unit) -> Unit) {
             enabled = m.listeningSide == null)
         LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (listening) item {
-                Text(m.partial.ifBlank { "듣고 있어요…" }, fontSize = 22.sp, color = MColors.secondaryText)
+            if (listening || (m.autoOn && mine)) item {
+                Text(m.partial.ifBlank { if (m.autoOn) "자동 듣는 중… 말씀하세요" else "듣고 있어요…" }, fontSize = 22.sp, color = MColors.secondaryText)
             }
             if (items.isEmpty() && !listening) item {
                 Text(if (mine) "마이크를 눌러 말하세요" else "Tap the mic to speak", fontSize = 22.sp, color = Color(0xFFC7C7CC),
@@ -451,11 +518,29 @@ private fun FaceHalf(mine: Boolean, withMic: (() -> Unit) -> Unit) {
         Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
             Box(
                 Modifier.size(64.dp).clip(CircleShape).background(if (listening) Color(0xFFFF3B30) else MColors.purple)
-                    .clickable(enabled = m.listeningSide == null || listening) {
+                    .clickable(enabled = (m.listeningSide == null || listening) && !m.autoOn) {
                         if (listening) m.finish() else withMic { m.toggle(context, mine = mine) }
                     },
                 contentAlignment = Alignment.Center,
             ) { Icon(if (listening) Icons.Filled.Stop else Icons.Filled.Mic, "말하기", tint = Color.White, modifier = Modifier.size(30.dp)) }
         }
+    }
+}
+
+/** 자동 듣는 중: 소리 크기 · 들리는 말 · 끄기 */
+@Composable
+private fun AutoPanel() {
+    val m = ConversationModel
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        (m.errorMessage)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp)) }
+        Text("자동 듣는 중 · ${Lang.find(AppSettings.convTheirLangId).name} / ${Lang.find(AppSettings.convMyLangId).name} 알아서 구분",
+            fontSize = 13.sp, color = MColors.secondaryText)
+        Text(m.partial.ifBlank { if (Speaker.busy) "읽어 주는 중…" else "말씀하세요" }, fontSize = 17.sp, color = Color(0xFF1C1C1E),
+            maxLines = 3, modifier = Modifier.padding(vertical = 8.dp))
+        Box(Modifier.fillMaxWidth(0.6f).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFE5E5EA))) {
+            Box(Modifier.fillMaxWidth(m.level.coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp)).background(MColors.purple))
+        }
+        Button(onClick = { m.stopAuto() }, modifier = Modifier.padding(top = 12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF3B30))) { Text("자동 끄기") }
     }
 }

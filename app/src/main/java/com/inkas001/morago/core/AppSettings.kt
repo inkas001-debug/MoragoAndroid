@@ -149,6 +149,11 @@ object AppSettings {
     fun prefsAdd(key: String, add: Int) { prefs.edit().putInt(key, prefs.getInt(key, 0) + add).apply() }
 
     // Smart Talk / 대화 번역 언어
+    /** AI 음성 (Gemini) — 입력 카드·답변 추천·대화 번역에서 */
+    var aiVoice by mutableStateOf(false); private set
+    var aiVoiceName by mutableStateOf("Kore"); private set
+    fun updateAiVoice(on: Boolean) { aiVoice = on; prefs.edit().putBoolean("aiVoice", on).apply() }
+    fun updateAiVoiceName(n: String) { aiVoiceName = n; prefs.edit().putString("aiVoiceName", n).apply() }
     /** 대화 번역 보기: true = 대면(위쪽 뒤집힘), false = 옆으로 나란히 */
     var convFace by mutableStateOf(false); private set
     fun updateConvFace(on: Boolean) { convFace = on; prefs.edit().putBoolean("convFace", on).apply() }
@@ -162,6 +167,8 @@ object AppSettings {
     fun loadMore() {
         convTheirLangId = prefs.getString("convTheirLang", "ja") ?: "ja"
         convFace = prefs.getBoolean("convFace", false)
+        aiVoice = prefs.getBoolean("aiVoice", false)
+        aiVoiceName = prefs.getString("aiVoiceName", "Kore") ?: "Kore"
         convMyLangId = prefs.getString("convMyLang", "ko") ?: "ko"
         smartTheirLangId = prefs.getString("smartTheirLang", "ja") ?: "ja"
         smartMyLangId = prefs.getString("smartMyLang", "ko") ?: "ko"

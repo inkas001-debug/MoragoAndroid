@@ -42,6 +42,26 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- 다른 앱의 글자 선택 메뉴 'Morago 번역' + 공유하기 -->
+        <activity
+            android:name=".ProcessTextActivity"
+            android:exported="true"
+            android:label="Morago 번역"
+            android:theme="@style/Theme.Morago.Translucent"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
         <!-- 입력칸 '글자 찍기' 사진 저장 -->
         <provider
             android:name="androidx.core.content.FileProvider"
