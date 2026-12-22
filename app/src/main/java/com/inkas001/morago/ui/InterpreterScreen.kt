@@ -869,8 +869,10 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
 
     fun startStop() {
         if (TypeInput.open) TypeInput.close()
-        if (m.isRunning) m.stop()
-        else if (m.internalMode) startInternal()
+        if (m.isRunning) { m.stop(); return }
+        // 새로 시작: 위·아래 화면의 지난 통역을 지우고 시작 (입력 카드는 그대로 보관)
+        m.clear()
+        if (m.internalMode) startInternal()
         else withMic { PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { m.start(context) } }
     }
 
@@ -969,7 +971,11 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
         }
         // 아래쪽 버튼
         AnimatedVisibility(controlsVisible && !m.selecting, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth()
+                // 버튼 뒤로 글자가 비치지 않게 흰 배경 (위쪽은 부드럽게)
+                .background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0f to Color.White.copy(alpha = 0f), 0.25f to Color.White, 1f to Color.White))
+                .padding(top = 18.dp).navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 (m.errorMessage ?: Speaker.problem)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
                 // 내부 소리일 때: 자막 창 띄우기 스위치만
                 if (m.internalMode && !m.isRunning) {
@@ -1075,9 +1081,8 @@ private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
 private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
     val m = InterpreterModel
     val state = rememberLazyListState()
-    // 위 칸: 음성 자막만 / 아래 칸: 음성 번역 + 입력한 문장 카드
-    // 번역(동시통역) 중에는 입력한 문장 카드를 숨기고 동시통역 화면으로만 보여 줌
-    val ordered = if (original || m.isRunning) m.lines.filter { !it.typed } else m.lines.toList()
+    // 위 칸: 음성 자막 / 아래 칸: 음성 번역. 입력한 문장 카드는 입력을 열었을 때만 (PreviewBox)
+    val ordered = m.lines.filter { !it.typed }
     // 아래(번역) 칸은 새 번역이 맨 위, 이전 번역은 아래로 밀려 내려감
     val lines = if (original) ordered else ordered.asReversed()
     val lastVoiceId = m.lines.lastOrNull { !it.typed }?.id
@@ -1095,7 +1100,7 @@ private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compo
         LazyColumn(
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top, bottom = if (original) 14.dp else 110.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top, bottom = if (original) 14.dp else 130.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(lines, key = { it.id }) { line ->
@@ -1417,7 +1422,8 @@ object TypeInput {
         if (t.isEmpty()) { close(); return }
         PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) {
             InterpreterModel.addTyped(t)
-            open = false; text = ""; preview = ""
+            // 입력은 열어 둔 채 글자만 비움 → 방금 만든 카드가 아래 칸 맨 위에 보임
+            text = ""; preview = ""
         }
     }
 }
@@ -1535,18 +1541,34 @@ private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
 
 @Composable
 private fun PreviewBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
-    Column(modifier.padding(start = 18.dp, end = 18.dp, top = top, bottom = 14.dp)) {
-        Text(AppSettings.myLang.name, fontSize = 13.sp, color = MColors.purple)
-        if (TypeInput.needPack && PackManager.downloading == null) Text(
-            "${AppSettings.theirLang.name} → ${AppSettings.myLang.name} 언어팩이 없습니다 · 눌러서 받기",
-            fontSize = 14.sp, color = Color(0xFFFF3B30),
-            modifier = Modifier.padding(top = 6.dp).clickable {
-                PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { TypeInput.needPack = false }
-            })
-        if (PackManager.downloading != null) Text("언어팩 받는 중…", fontSize = 14.sp, color = MColors.secondaryText,
-            modifier = Modifier.padding(top = 6.dp))
-        Text(TypeInput.preview.ifBlank { " " }, fontSize = 21.sp, color = Color(0xFF1C1C1E),
-            modifier = Modifier.padding(top = 4.dp).verticalScroll(rememberScrollState()))
+    val m = InterpreterModel
+    // 입력한 문장 카드: 새 카드가 맨 위
+    val cards = m.lines.filter { it.typed }.asReversed()
+    val state = rememberLazyListState()
+    LaunchedEffect(cards.size) { if (cards.isNotEmpty()) state.scrollToItem(0) }
+    Column(modifier.padding(top = top)) {
+        Column(Modifier.padding(start = 18.dp, end = 18.dp, bottom = 6.dp)) {
+            Text(AppSettings.myLang.name, fontSize = 13.sp, color = MColors.purple)
+            if (TypeInput.needPack && PackManager.downloading == null) Text(
+                "${AppSettings.theirLang.name} → ${AppSettings.myLang.name} 언어팩이 없습니다 · 눌러서 받기",
+                fontSize = 14.sp, color = Color(0xFFFF3B30),
+                modifier = Modifier.padding(top = 6.dp).clickable {
+                    PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { TypeInput.needPack = false }
+                })
+            if (PackManager.downloading != null) Text("언어팩 받는 중…", fontSize = 14.sp, color = MColors.secondaryText,
+                modifier = Modifier.padding(top = 6.dp))
+            // 입력 중인 문장의 미리보기
+            if (TypeInput.text.isNotBlank()) Text(TypeInput.preview.ifBlank { "…" }, fontSize = 21.sp, color = Color(0xFF1C1C1E),
+                modifier = Modifier.padding(top = 4.dp).heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
+        }
+        LazyColumn(
+            state = state,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(cards, key = { it.id }) { TypedCard(it) }
+        }
     }
 }
 
