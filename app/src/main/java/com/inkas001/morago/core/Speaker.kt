@@ -168,6 +168,7 @@ object Speaker {
 
     /** 하나만 바로 읽기 (앞에 읽던 것은 멈춤) */
     private var aiJob: kotlinx.coroutines.Job? = null
+    private var lastAiWarn = 0L
     private val aiScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main)
 
     fun speak(text: String, lang: Lang, rate: Float = AppSettings.speechRate, id: String? = null) {
@@ -185,7 +186,15 @@ object Speaker {
         aiJob = aiScope.launch {
             val audio = kotlinx.coroutines.withTimeoutOrNull(8000) { AiVoice.synth(text) }
             if (speakingId != sid) return@launch
-            if (audio == null) { speakDevice(text, lang, rate, id); return@launch }
+            if (audio == null) {
+                // AI 음성이 안 되면 이유를 알려 주고 폰 음성으로 (1분에 한 번)
+                val now = System.currentTimeMillis()
+                if (now - lastAiWarn > 60_000) {
+                    lastAiWarn = now
+                    appContext?.let { android.widget.Toast.makeText(it, "AI 음성 안 됨 → 폰 음성으로 읽습니다\n${AiVoice.lastError ?: "응답 없음"}", android.widget.Toast.LENGTH_LONG).show() }
+                }
+                speakDevice(text, lang, rate, id); return@launch
+            }
             try { AiVoice.play(audio.first, audio.second, (rate / AppSettings.speechRate.coerceAtLeast(0.1f)).coerceIn(0.5f, 2f)) } catch (_: Exception) {}
             if (speakingId == sid) {
                 active = false; speakingId = null

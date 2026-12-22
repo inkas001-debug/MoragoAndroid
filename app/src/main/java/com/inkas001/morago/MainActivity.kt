@@ -36,6 +36,24 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra("importText")?.let { importText = it }
     }
 
+    // 앱이 앞에 나와 포커스를 받으면: 새로 복사한 글이 있으면 번역할지 물어봄
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        try {
+            val clip = (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip ?: return
+            if (clip.itemCount == 0) return
+            val t = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
+            if (t.isEmpty() || t.length > 1500) return
+            val p = getSharedPreferences("clipseen", MODE_PRIVATE)
+            if (p.getString("last", null) == t) return
+            p.edit().putString("last", t).apply()
+            // Morago 안에서 복사한 글(입력 카드 복사 등)은 묻지 않음
+            if (com.inkas001.morago.ui.InterpreterModel.lines.any { it.original == t || it.translated == t }) return
+            clipOffer = t
+        } catch (_: Exception) {}
+    }
+
     override fun onStart() {
         super.onStart()
         // Morago 화면이 보이면 자막 창은 숨김
@@ -63,6 +81,9 @@ class MainActivity : ComponentActivity() {
         if (!keep) Speaker.stop()
     }
 }
+
+/** Morago 를 열었을 때 새로 복사해 둔 글 (번역할지 물어봄) */
+var clipOffer by androidx.compose.runtime.mutableStateOf<String?>(null)
 
 /** 다른 앱에서 가져온 글 (동시통역 입력 카드로) */
 var importText by androidx.compose.runtime.mutableStateOf<String?>(null)

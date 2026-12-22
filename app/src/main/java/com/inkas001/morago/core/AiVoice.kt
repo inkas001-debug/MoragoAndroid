@@ -7,6 +7,8 @@ import android.media.PlaybackParams
 import android.os.Build
 import android.util.Base64
 import kotlinx.coroutines.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -22,7 +24,7 @@ object AiVoice {
         "Kore" to "여성 · 또렷함", "Aoede" to "여성 · 부드러움", "Leda" to "여성 · 젊음",
         "Puck" to "남성 · 밝음", "Charon" to "남성 · 차분함", "Fenrir" to "남성 · 힘있음",
     )
-    private val models = listOf("gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts")
+    private val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts")
     @Volatile private var goodModel: String? = null
 
     /** 켜져 있고 Gemini 키가 있으면 사용 */
@@ -33,7 +35,7 @@ object AiVoice {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Pair<ByteArray, Int>>) = size > 40
     }
 
-    @Volatile var lastError: String? = null
+    var lastError by androidx.compose.runtime.mutableStateOf<String?>(null)
 
     /** 문장 → PCM(16bit mono) 과 샘플레이트 */
     suspend fun synth(text: String): Pair<ByteArray, Int>? = withContext(Dispatchers.IO) {
@@ -49,8 +51,10 @@ object AiVoice {
                         .put("parts", JSONArray().put(JSONObject().put("text", text)))))
                     .put("generationConfig", JSONObject()
                         .put("responseModalities", JSONArray().put("AUDIO"))
-                        .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
-                            .put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
+                        .put("speechConfig", JSONObject().put("voiceConfig",
+                            // 3.8 모델은 voice, 이전 모델은 prebuiltVoiceConfig
+                            if (model.startsWith("gemini-3.8")) JSONObject().put("voice", voice)
+                            else JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))))
                 val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
                     .openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"; conn.connectTimeout = 5000; conn.readTimeout = 15000; conn.doOutput = true
@@ -59,14 +63,29 @@ object AiVoice {
                 conn.outputStream.use { it.write(body.toString().toByteArray()) }
                 val code = conn.responseCode
                 val resp = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.readText() ?: ""
-                if (code == 404 || code == 400) { lastError = "AI 음성 $code ($model)"; continue }   // 이 모델이 없으면 다음 모델
-                if (code !in 200..299) { lastError = "AI 음성 오류 $code"; return@withContext null }
+                val msg = if (code !in 200..299) try { JSONObject(resp).optJSONObject("error")?.optString("message") } catch (e: Exception) { null } else null
+                if (code == 404 || code == 400) { lastError = "AI 음성 $code ($model): ${msg?.take(80) ?: ""}"; continue }   // 이 모델이 안 되면 다음 모델
+                if (code !in 200..299) { lastError = "AI 음성 오류 $code: ${msg?.take(80) ?: ""}"; return@withContext null }
                 val part = JSONObject(resp).getJSONArray("candidates").getJSONObject(0)
                     .getJSONObject("content").getJSONArray("parts").getJSONObject(0)
                 val inline = part.optJSONObject("inlineData") ?: part.optJSONObject("inline_data") ?: continue
-                val pcm = Base64.decode(inline.getString("data"), Base64.DEFAULT)
+                var pcm = Base64.decode(inline.getString("data"), Base64.DEFAULT)
                 val mime = inline.optString("mimeType", inline.optString("mime_type"))
-                val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
+                var rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
+                // WAV(RIFF 머리글)로 오면: 샘플레이트를 읽고 소리 부분만
+                if (pcm.size > 44 && String(pcm, 0, 4) == "RIFF") {
+                    rate = (pcm[24].toInt() and 0xff) or ((pcm[25].toInt() and 0xff) shl 8) or
+                        ((pcm[26].toInt() and 0xff) shl 16) or ((pcm[27].toInt() and 0xff) shl 24)
+                    var p = 12
+                    while (p + 8 <= pcm.size) {
+                        val id = String(pcm, p, 4)
+                        val len = (pcm[p + 4].toInt() and 0xff) or ((pcm[p + 5].toInt() and 0xff) shl 8) or
+                            ((pcm[p + 6].toInt() and 0xff) shl 16) or ((pcm[p + 7].toInt() and 0xff) shl 24)
+                        if (id == "data") { pcm = pcm.copyOfRange(p + 8, minOf(pcm.size, p + 8 + len)); break }
+                        p += 8 + len
+                    }
+                    if (rate !in 8000..48000) rate = 24000
+                }
                 goodModel = model
                 lastError = null
                 AIUsage.record(text.length)

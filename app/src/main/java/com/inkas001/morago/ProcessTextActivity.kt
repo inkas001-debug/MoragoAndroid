@@ -32,16 +32,47 @@ import com.inkas001.morago.ui.MColors
  * - 내가 쓰는 입력칸(고칠 수 있는 글): 번역해서 그 자리에 '바꿔 넣기'
  */
 class ProcessTextActivity : ComponentActivity() {
+    /** 빠른 설정 타일·알림에서: 복사해 둔 글을 번역 */
+    companion object { const val ACTION_CLIPBOARD = "com.inkas001.morago.CLIPBOARD" }
+
+    private var clipText by mutableStateOf<String?>(null)
+    private var fromClipboard = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AppSettings.init(this)
-        TranslationMemory.init(this)
-        val text = (intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
-            ?: intent?.getCharSequenceExtra(Intent.EXTRA_TEXT))?.toString()?.trim().orEmpty()
-        val editable = intent?.action == Intent.ACTION_PROCESS_TEXT &&
-            !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
-        if (text.isEmpty()) { finish(); return }
-        setContent { MorTranslateCard(text, editable) }
+        try {
+            AppSettings.init(this)
+            TranslationMemory.init(this)
+            fromClipboard = intent?.action == ACTION_CLIPBOARD
+            val text = (intent?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+                ?: intent?.getCharSequenceExtra(Intent.EXTRA_TEXT))?.toString()?.trim().orEmpty()
+            val editable = intent?.action == Intent.ACTION_PROCESS_TEXT &&
+                !intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, false)
+            if (!fromClipboard && text.isEmpty()) {
+                Toast.makeText(this, "가져온 글이 없습니다. 복사한 뒤 Morago를 열어 주세요", Toast.LENGTH_LONG).show()
+                finish(); return
+            }
+            if (!fromClipboard) clipText = text
+            setContent {
+                val t = clipText
+                if (t != null) MorTranslateCard(t, editable)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Morago 번역 오류: ${e.message}", Toast.LENGTH_LONG).show()
+            finish()
+        }
+    }
+
+    // 클립보드는 창이 앞에 나와 포커스를 받은 뒤에만 읽을 수 있음 (안드로이드 10+)
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || !fromClipboard || clipText != null) return
+        val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+        val t = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (t.isEmpty()) {
+            Toast.makeText(this, "복사한 글이 없습니다. 채팅에서 글을 '복사'한 뒤 다시 눌러 주세요", Toast.LENGTH_LONG).show()
+            finish()
+        } else clipText = t
     }
 
     @Composable

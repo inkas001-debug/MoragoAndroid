@@ -1,5 +1,7 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.People
@@ -969,6 +971,23 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
             }
         }
 
+        // 새로 복사한 글: 번역·답변 추천할지 물어봄
+        com.inkas001.morago.clipOffer?.let { clip ->
+            if (!m.isRunning && !m.selecting) Row(
+                Modifier.align(Alignment.TopCenter).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 56.dp)
+                    .padding(horizontal = 12.dp).widthIn(max = 600.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFF5F3FF)).padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.ContentPaste, null, tint = MColors.purple, modifier = Modifier.size(18.dp))
+                Text("  복사한 글: $clip", fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                TextButton(onClick = { com.inkas001.morago.clipOffer = null; com.inkas001.morago.importText = clip }) {
+                    Text("번역·답변", color = MColors.purple, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+                IconButton(onClick = { com.inkas001.morago.clipOffer = null }) { Icon(Icons.Filled.Close, "닫기", modifier = Modifier.size(18.dp)) }
+            }
+        }
         // 선택해서 지우기
         if (m.selecting) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.White)) {
             DeleteBar(
