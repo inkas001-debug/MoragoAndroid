@@ -176,13 +176,15 @@ fun ConversationScreen(onBack: () -> Unit) {
             IconButton(onClick = { if (m.selecting) { m.selecting = false; m.selected.clear() } else { Speaker.stop(); m.selecting = true } },
                 enabled = m.messages.isNotEmpty() || m.selecting) { Icon(Icons.Filled.EditNote, "편집") }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            LangChip(AppSettings.convTheirLangId, { AppSettings.updateConvTheirLang(it) }, Modifier.weight(1f), enabled = m.listeningSide == null)
+        // 언어 두 개를 가운데에 붙여서 (가운데 ⇄)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center) {
+            LangChip(AppSettings.convTheirLangId, { AppSettings.updateConvTheirLang(it) }, enabled = m.listeningSide == null)
             IconButton(onClick = {
                 val t = AppSettings.convTheirLangId
                 AppSettings.updateConvTheirLang(AppSettings.convMyLangId); AppSettings.updateConvMyLang(t)
             }, enabled = m.listeningSide == null) { Icon(Icons.Filled.SwapHoriz, "바꾸기", tint = MColors.purple) }
-            LangChip(AppSettings.convMyLangId, { AppSettings.updateConvMyLang(it) }, Modifier.weight(1f), enabled = m.listeningSide == null)
+            LangChip(AppSettings.convMyLangId, { AppSettings.updateConvMyLang(it) }, enabled = m.listeningSide == null)
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             if (m.messages.isEmpty() && m.listeningSide == null) {

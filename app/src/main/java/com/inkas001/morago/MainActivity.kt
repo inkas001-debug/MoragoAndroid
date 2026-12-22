@@ -84,7 +84,8 @@ fun MoragoApp() {
         }
         composable("home") { HomeScreen(open = { nav.navigate(it.path) }) }
         composable(Route.SETTINGS.path) { SettingsScreen(onBack = { nav.popBackStack() }, openSetup = { nav.navigate("setup") }) }
-        composable(Route.INTERPRETER.path) { InterpreterScreen(onBack = { nav.popBackStack() }, openPhoto = { nav.navigate(Route.PHOTO.path) }) }
+        composable(Route.INTERPRETER.path) { InterpreterScreen(onBack = { nav.popBackStack() }, openPhoto = { nav.navigate(Route.PHOTO.path) },
+            openConversation = { nav.navigate(Route.CONVERSATION.path) }) }
         composable(Route.CONVERSATION.path) { ConversationScreen(onBack = { nav.popBackStack() }) }
         composable(Route.SMART_TALK.path) { SmartTalkScreen(onBack = { nav.popBackStack() }) }
         composable(Route.PHOTO.path) { PhotoScreen(onBack = { nav.popBackStack() }) }
