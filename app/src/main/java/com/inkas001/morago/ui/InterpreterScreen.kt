@@ -1256,7 +1256,18 @@ private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
         val t = TypeInput.text.trim()
         if (t.isEmpty()) { TypeInput.preview = ""; return@LaunchedEffect }
         delay(350)
-        TypeInput.preview = try { MlTranslate.translate(t, AppSettings.theirLang, AppSettings.myLang) } catch (e: Exception) { TypeInput.preview }
+        val from = AppSettings.theirLang; val to = AppSettings.myLang
+        // 먼저 기기 번역 (AI 없을 때는 띄어쓰기·말투 다듬기까지)
+        TypeInput.preview = try {
+            val src = if (from.id == "en") TextPolish.englishBefore(t) else t
+            val out = MlTranslate.translate(src, from, to)
+            if (to.id == "ko") TextPolish.koreanAfter(out) else out
+        } catch (e: Exception) { TypeInput.preview }
+        // AI 가 켜져 있으면: 타자를 멈추고 0.8초 뒤 AI 번역으로 바꿈
+        val engine = TranslationService.translationEngine ?: return@LaunchedEffect
+        delay(800)
+        val ai = TranslationService.within(8000) { TranslationService.aiTranslate(t, from, to, emptyList(), engine) }
+        if (!ai.isNullOrBlank() && ai.trim() != TranslationService.NOISE && TypeInput.text.trim() == t) TypeInput.preview = ai
     }
     Column(modifier.padding(start = 18.dp, end = 18.dp, top = top, bottom = 8.dp)) {
         Text(AppSettings.theirLang.name, fontSize = 13.sp, color = MColors.secondaryText)
