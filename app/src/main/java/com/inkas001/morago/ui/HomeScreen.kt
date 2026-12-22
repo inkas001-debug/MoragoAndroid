@@ -52,7 +52,6 @@ import com.inkas001.morago.core.ChatApp
 enum class Route(val path: String, val title: String) {
     INTERPRETER("interpreter", "동시통역"),
     CONVERSATION("conversation", "대화 번역"),
-    SMART_TALK("smarttalk", "Smart Talk"),
     PHOTO("photo", "사진 번역"),
     SETTINGS("settings", "설정"),
 }
@@ -74,7 +73,6 @@ fun HomeScreen(open: (Route) -> Unit) {
         item(span = { GridItemSpan(maxLineSpan) }) { Header() }
         item { FeatureCard("동시통역", "들리는 말을 실시간 자막과 번역으로", Icons.Filled.GraphicEq, MColors.purple) { open(Route.INTERPRETER) } }
         item { FeatureCard("대화 번역", "마주 보고 번갈아 말하며 번역", Icons.Filled.Forum, MColors.teal) { open(Route.CONVERSATION) } }
-        item { FeatureCard("Smart Talk", "듣고 번역 + 대답할 말 추천", Icons.Filled.AutoAwesome, MColors.pink) { open(Route.SMART_TALK) } }
         item {
             val app = AppSettings.chatApp
             FeatureCard("My AI", "${app.title} 앱 열기", Icons.Filled.Chat, MColors.blue, trailing = true) {

@@ -58,7 +58,6 @@ class MainActivity : ComponentActivity() {
         TypeInput.stopMic()
         if (!keep) InterpreterModel.stop()
         ConversationModel.cancel()
-        SmartTalkModel.cancel()
         if (!keep) Speaker.stop()
     }
 }
@@ -89,7 +88,6 @@ fun MoragoApp() {
             openConversation = { nav.navigate(Route.CONVERSATION.path) },
             openSettings = { nav.navigate(Route.SETTINGS.path) }) }
         composable(Route.CONVERSATION.path) { ConversationScreen(onBack = { nav.popBackStack() }) }
-        composable(Route.SMART_TALK.path) { SmartTalkScreen(onBack = { nav.popBackStack() }) }
         composable(Route.PHOTO.path) { PhotoScreen(onBack = { nav.popBackStack() }) }
     }
 }

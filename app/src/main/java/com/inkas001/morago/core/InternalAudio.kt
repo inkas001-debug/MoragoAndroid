@@ -91,14 +91,9 @@ object InternalAudio {
     var overlayVisibility: ((Boolean) -> Unit)? = null
     fun setAppVisible(visible: Boolean) { overlayVisibility?.invoke(!visible) }
     var overlayLarge by mutableStateOf(false)
-    /** Smart Talk 내부 소리: 바로 번역하지 않고 최근 15초만 들고 있다가 버튼으로 가져옴 */
-    var clipMode by mutableStateOf(false)
-
-    fun start(context: Context, resultCode: Int, data: Intent, clip: Boolean = false) {
+    fun start(context: Context, resultCode: Int, data: Intent) {
         // 다른 용도로 이미 돌고 있으면 먼저 끄고 새로 시작
         if (running) context.stopService(Intent(context, CaptureService::class.java))
-        clipMode = clip
-        if (clip) ClipGrabber.reset()
         val i = Intent(context, CaptureService::class.java)
             .putExtra("code", resultCode).putExtra("data", data)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
@@ -133,12 +128,6 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 알림의 버튼 (Smart Talk 내부 소리)
-        when (intent?.action) {
-            ACT_GRAB -> { ClipGrabber.grabRecent(this); return START_NOT_STICKY }
-            ACT_REC -> { ClipGrabber.toggleRecording(this); return START_NOT_STICKY }
-            ACT_STOP -> { stopSelf(); return START_NOT_STICKY }
-        }
         startAsForeground()
         val code = intent?.getIntExtra("code", 0) ?: 0
         @Suppress("DEPRECATION") val data: Intent? = intent?.getParcelableExtra("data")
@@ -151,7 +140,7 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             }, main)
             projection = mp
             startCapture(mp)
-            if (InternalAudio.clipMode) showClipBar() else showOverlay()
+            showOverlay()
             InternalAudio.running = true
         } catch (e: Exception) {
             InterpreterModel.errorMessage = "내부 소리를 받지 못했습니다: ${e.message}"
@@ -160,57 +149,25 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         return START_NOT_STICKY
     }
 
-    companion object {
-        const val ACT_GRAB = "morago.grab"
-        const val ACT_REC = "morago.rec"
-        const val ACT_STOP = "morago.stop"
-    }
-
-    private fun action(act: String, req: Int) = PendingIntent.getService(this, req,
-        Intent(this, CaptureService::class.java).setAction(act), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-
     private fun buildNotification(): Notification {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel("capture", "내부 소리 통역", NotificationManager.IMPORTANCE_LOW))
         }
         val openIntent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (InternalAudio.clipMode) openIntent.putExtra("open", "smarttalk")
         val open = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val b = NotificationCompat.Builder(this, "capture")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-        if (InternalAudio.clipMode) {
-            val text = when {
-                ClipGrabber.busy -> "가져오는 중…"
-                ClipGrabber.recording -> "● 녹음 중… 끝나면 [■ 녹음 끝]"
-                ClipGrabber.lastText.isNotBlank() -> "가져옴: ${ClipGrabber.lastText}  (눌러서 보기)"
-                else -> "영상을 보다가 [방금 ${ClipGrabber.SECONDS}초 가져오기]를 누르세요"
-            }
-            b.setContentTitle("Morago Smart Talk · 영상 소리 듣는 중")
-                .setContentText(text)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-                .addAction(0, "방금 ${ClipGrabber.SECONDS}초 가져오기", action(ACT_GRAB, 1))
-                .addAction(0, if (ClipGrabber.recording) "■ 녹음 끝" else "● 녹음", action(ACT_REC, 2))
-                .addAction(0, "끄기", action(ACT_STOP, 3))
-        } else {
-            b.setContentTitle("Morago 내부 소리 통역 중").setContentText("다른 앱의 소리를 듣고 번역하고 있습니다")
-        }
+        b.setContentTitle("Morago 내부 소리 통역 중").setContentText("다른 앱의 소리를 듣고 번역하고 있습니다")
         return b.build()
     }
 
     private fun startAsForeground() {
         val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
         ServiceCompat.startForeground(this, 7, buildNotification(), type)
-        if (InternalAudio.clipMode) ClipGrabber.onStateChanged = {
-            main.post {
-                if (projection != null) try {
-                    (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(7, buildNotification())
-                } catch (_: Exception) {}
-            }
-        }
     }
 
     @SuppressLint("MissingPermission")
@@ -238,14 +195,13 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
             while (capturing) {
                 val n = r.read(buf, 0, buf.size)
                 if (n <= 0) continue
-                if (InternalAudio.clipMode) ClipGrabber.feed(buf, n)
-                else if (!InternalAudio.paused) InternalAudio.sink?.invoke(buf, n)
+                if (!InternalAudio.paused) InternalAudio.sink?.invoke(buf, n)
             }
         }.also { it.start() }
     }
 
     private fun showOverlay() {
-        if (!AppSettings.floatingWindow || InternalAudio.forInput || InternalAudio.clipMode) return
+        if (!AppSettings.floatingWindow || InternalAudio.forInput) return
         if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val dm = resources.displayMetrics
@@ -296,51 +252,6 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         view.visibility = android.view.View.GONE
     }
 
-    /** Smart Talk 영상 소리: 모든 앱 위에 [⏪15초] [● 녹음] [✕] 작은 막대 */
-    private fun showClipBar() {
-        if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
-        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        val dm = resources.displayMetrics
-        val (sx, sy) = AppSettings.clipBarPos()
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = if (sx >= 0) sx else (dm.widthPixels * 0.5f - 90 * dm.density).toInt()
-            y = if (sy >= 0) sy else (dm.heightPixels * 0.62f).toInt()
-        }
-        val view = ComposeView(this)
-        view.setViewTreeLifecycleOwner(this)
-        view.setViewTreeSavedStateRegistryOwner(this)
-        view.setContent {
-            ClipBar(
-                onDrag = { dx, dy ->
-                    params.x = (params.x + dx.toInt()).coerceIn(0, dm.widthPixels - 60)
-                    params.y = (params.y + dy.toInt()).coerceIn(0, dm.heightPixels - 60)
-                    try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
-                },
-                onDragEnd = { AppSettings.saveClipBarPos(params.x, params.y) },
-                onGrab = { ClipGrabber.grabRecent(this) },
-                onRecord = { ClipGrabber.toggleRecording(this) },
-                // ✕: 듣기만 끄고 영상은 그대로
-                onClose = { stopSelf() },
-                onOpen = {
-                    startActivity(Intent(this, MainActivity::class.java).putExtra("open", "smarttalk")
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
-                },
-            )
-        }
-        lifecycleRegistry.currentState = Lifecycle.State.RESUMED
-        wm.addView(view, params)
-        overlay = view
-        InternalAudio.overlayVisibility = { show -> main.post { view.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE } }
-        view.visibility = android.view.View.GONE   // 지금은 Morago 화면이 보이므로 숨김
-    }
-
     /** 최근 앱 목록에서 Morago를 밀어서 닫으면 소리 받기도 끔 */
     override fun onTaskRemoved(rootIntent: Intent?) {
         main.post { InterpreterModel.stopFromService(); TypeInput.stopMic() }
@@ -361,7 +272,6 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
         overlay = null
         lifecycleRegistry.currentState = Lifecycle.State.DESTROYED
         InternalAudio.running = false
-        if (InternalAudio.clipMode) { ClipGrabber.onStateChanged = null; ClipGrabber.reset(); InternalAudio.clipMode = false }
         super.onDestroy()
     }
 }
@@ -599,78 +509,4 @@ class VoskPcmHearing(private val context: Context) : Hearing {
     }
     override fun pause() {}
     override fun resume() {}
-}
-
-/** 영상 위 작은 막대: ⠿ 끌기 · ⏪15초 · ● 녹음 · ✕. 가져오면 ✓ 와 문장 한 줄을 잠깐 보여 줌 (누르면 Smart Talk) */
-@Composable
-private fun ClipBar(
-    onDrag: (Float, Float) -> Unit,
-    onDragEnd: () -> Unit,
-    onGrab: () -> Unit,
-    onRecord: () -> Unit,
-    onClose: () -> Unit,
-    onOpen: () -> Unit,
-) {
-    val busy = ClipGrabber.busy
-    val recording = ClipGrabber.recording
-    var showDone by remember { mutableStateOf(false) }
-    var doneText by remember { mutableStateOf("") }
-    val first = remember { ClipGrabber.doneCount }
-    LaunchedEffect(ClipGrabber.doneCount) {
-        if (ClipGrabber.doneCount == first) return@LaunchedEffect
-        doneText = ClipGrabber.lastText
-        showDone = true
-        delay(4000)
-        showDone = false
-    }
-    // 녹음 중 ● 깜박임
-    var blink by remember { mutableStateOf(true) }
-    LaunchedEffect(recording) { while (recording) { delay(500); blink = !blink }; blink = true }
-
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(
-            Modifier.clip(RoundedCornerShape(50)).background(Color(0xCC1C1C1E)).padding(horizontal = 4.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(width = 22.dp, height = 34.dp).pointerInput(Unit) {
-                    detectDragGestures(onDragEnd = { onDragEnd() }) { change, drag -> change.consume(); onDrag(drag.x, drag.y) }
-                },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.DragIndicator, "옮기기", tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp)) }
-            // ⏪15초
-            Box(
-                Modifier.height(34.dp).clip(RoundedCornerShape(50)).clickable(enabled = !busy) { onGrab() }
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    when { busy -> "⋯"; showDone -> "✓"; else -> "⏪${ClipGrabber.SECONDS}초" },
-                    color = if (showDone) Color(0xFF34C759) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                )
-            }
-            // ● 녹음
-            Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(50)).clickable(enabled = !busy) { onRecord() },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (recording) Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFFFF3B30).copy(alpha = if (blink) 1f else 0.35f)))
-                else Box(Modifier.size(16.dp).clip(RoundedCornerShape(50)).background(Color(0xFFFF3B30)))
-            }
-            // ✕
-            Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(50)).clickable { onClose() },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Close, "끄기", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp)) }
-        }
-        if (recording) {
-            Text("녹음 중 · ■ 누르면 끝", color = Color.White, fontSize = 11.sp,
-                modifier = Modifier.padding(top = 3.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xCCFF3B30)).padding(horizontal = 8.dp, vertical = 2.dp))
-        } else if (showDone && doneText.isNotBlank()) {
-            Text(doneText, color = Color.White, fontSize = 12.sp, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 3.dp).widthIn(max = 260.dp).clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xCC5E5CE6)).clickable { onOpen() }.padding(horizontal = 8.dp, vertical = 3.dp))
-        }
-    }
 }
