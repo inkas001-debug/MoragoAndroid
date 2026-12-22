@@ -97,15 +97,6 @@ fun SettingsScreen(onBack: () -> Unit, openSetup: () -> Unit = {}) {
                             s.waitFull) { s.updateWaitFull(it) }
                     }
                 }
-                item {
-                    Section("My AI 앱") {
-                        PickerRow("열어 줄 앱", s.chatApp.title, ChatApp.entries.map { it.title }) { i ->
-                            s.updateChatApp(ChatApp.entries[i])
-                        }
-                        Text("메인 화면의 My AI 카드를 누르면 이 앱이 열립니다. 앱이 없으면 웹으로 엽니다.",
-                            fontSize = 12.sp, color = MColors.secondaryText, modifier = Modifier.padding(top = 6.dp))
-                    }
-                }
                 item { VersionSection() }
                 item { Spacer(Modifier.navigationBarsPadding()) }
             }
@@ -122,7 +113,7 @@ private fun AiSection() {
     @Suppress("UNUSED_VARIABLE") val v = s.keyVersion
     var keyText by remember(engine) { mutableStateOf(s.apiKey(engine)) }
     Section("AI 번역") {
-        ToggleRow("AI로 번역 다듬기", "구글 번역을 먼저 보여 주고, AI 번역이 오면 바꿉니다. (유료 API 키 필요)",
+        ToggleRow("AI 사용", "켜면 번역과 추천 답변에 AI를 씁니다. 끄면 기기 번역과 기본 답변만 씁니다. (API 키 필요)",
             s.aiRefine) { on ->
             if (on && !s.hasKey(engine)) {
                 Toast.makeText(context, "먼저 ${engine.title} API 키를 저장해 주세요", Toast.LENGTH_SHORT).show()
@@ -130,9 +121,7 @@ private fun AiSection() {
                 s.updateAiRefine(on)
             }
         }
-        Divider()
-        ToggleRow("AI는 Smart Talk 추천 답변에만 사용", "켜면 동시통역·대화·사진 번역은 무료 구글 기기 번역만 씁니다. (무료 한도 절약)",
-            s.aiRepliesOnly) { s.updateAiRepliesOnly(it) }
+
         Divider()
         PickerRow("AI 엔진", engine.title, Engine.entries.map { it.title }) { i -> s.updateRefineEngine(Engine.entries[i]) }
         Divider()

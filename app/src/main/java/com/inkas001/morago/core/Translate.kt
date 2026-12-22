@@ -178,9 +178,9 @@ object TranslationService {
             return if (AppSettings.aiRefine && AppSettings.hasKey(e) && AIUsage.underLimit()) e else null
         }
 
-    /** 번역에 쓸 AI ('추천 답변에만 AI' 를 켜면 번역은 무료 기기 번역만) */
+    /** 번역에 쓸 AI (AI 를 켜면 번역·추천 답변 모두 AI) */
     val translationEngine: Engine?
-        get() = if (AppSettings.aiRepliesOnly) null else activeAIEngine
+        get() = activeAIEngine
 
     suspend fun aiTranslate(text: String, from: Lang, to: Lang, context: List<String> = emptyList(), engine: Engine,
                             short: Boolean = false): String {
@@ -261,7 +261,6 @@ object TranslationService {
         return when {
             !AppSettings.hasKey(e) -> "${e.title} API 키가 없어 AI 번역을 쓰지 않습니다 (설정 → AI 번역)"
             !AIUsage.underLimit() -> "오늘 AI 사용 한도에 도달해 기기 번역만 씁니다 (설정 → AI 번역)"
-            AppSettings.aiRepliesOnly -> "설정에서 'AI는 추천 답변에만'이 켜져 있어 번역은 기기 번역만 씁니다"
             else -> null
         }
     }

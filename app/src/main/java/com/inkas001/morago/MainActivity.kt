@@ -69,22 +69,23 @@ var openRoute by androidx.compose.runtime.mutableStateOf<String?>(null)
 @Composable
 fun MoragoApp() {
     val nav = rememberNavController()
+    val appCtx = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(openRoute) {
         val r = openRoute ?: return@LaunchedEffect
         openRoute = null
         if (AppSettings.setupDone && nav.currentDestination?.route != r) nav.navigate(r) { launchSingleTop = true }
     }
     PackDialogs()
-    val start = remember { if (AppSettings.setupDone) "home" else "setup" }
+    // 메인 화면 없이 바로 동시통역 (대화·사진·설정은 동시통역 안의 버튼으로)
+    val start = remember { if (AppSettings.setupDone) Route.INTERPRETER.path else "setup" }
     NavHost(navController = nav, startDestination = start) {
         composable("setup") {
             SetupScreen(onDone = {
-                if (!nav.popBackStack()) nav.navigate("home") { popUpTo("setup") { inclusive = true } }
+                if (!nav.popBackStack()) nav.navigate(Route.INTERPRETER.path) { popUpTo("setup") { inclusive = true } }
             })
         }
-        composable("home") { HomeScreen(open = { nav.navigate(it.path) }) }
         composable(Route.SETTINGS.path) { SettingsScreen(onBack = { nav.popBackStack() }, openSetup = { nav.navigate("setup") }) }
-        composable(Route.INTERPRETER.path) { InterpreterScreen(onBack = { nav.popBackStack() }, openPhoto = { nav.navigate(Route.PHOTO.path) },
+        composable(Route.INTERPRETER.path) { InterpreterScreen(onBack = { if (!nav.popBackStack()) (appCtx as? android.app.Activity)?.finish() }, openPhoto = { nav.navigate(Route.PHOTO.path) },
             openConversation = { nav.navigate(Route.CONVERSATION.path) },
             openSettings = { nav.navigate(Route.SETTINGS.path) }) }
         composable(Route.CONVERSATION.path) { ConversationScreen(onBack = { nav.popBackStack() }) }
