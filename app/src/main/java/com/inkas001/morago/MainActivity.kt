@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
         AppSettings.init(this)
         com.inkas001.morago.core.AudioRelease.appContext = applicationContext
         Speaker.init(this)
+        com.inkas001.morago.core.TranslationMemory.init(this)
         JapaneseReading.warmUp()
         intent?.getStringExtra("open")?.let { openRoute = it }
         enableEdgeToEdge()

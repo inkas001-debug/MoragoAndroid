@@ -182,6 +182,18 @@ private fun AiSection() {
             limitLabel(s.aiDailyLimit),
             limits.map { limitLabel(it) },
         ) { i -> s.updateAiDailyLimit(limits[i]) }
+        Divider()
+        Column(Modifier.padding(vertical = 8.dp)) {
+            Text("저장된 AI 번역", fontSize = 15.sp)
+            Text("문장 %,d개 · 이름·용어 %,d개 — 같은(비슷한) 문장은 저장된 번역을 먼저 씁니다. 오프라인에서도 쓰입니다."
+                .format(com.inkas001.morago.core.TranslationMemory.sentenceCount, com.inkas001.morago.core.TranslationMemory.termCount),
+                fontSize = 12.sp, color = MColors.secondaryText, modifier = Modifier.padding(top = 2.dp))
+            OutlinedButton(onClick = {
+                com.inkas001.morago.core.TranslationMemory.clearAll()
+                Toast.makeText(context, "저장된 AI 번역을 모두 지웠습니다", Toast.LENGTH_SHORT).show()
+            }, modifier = Modifier.padding(top = 6.dp)) { Text("모두 지우기") }
+        }
+        Divider()
         Text("오늘 사용: %,d자 · 전체: %,d자".format(com.inkas001.morago.core.AIUsage.todayChars(), com.inkas001.morago.core.AIUsage.totalChars()),
             fontSize = 12.sp, color = MColors.secondaryText, modifier = Modifier.padding(bottom = 6.dp))
     }

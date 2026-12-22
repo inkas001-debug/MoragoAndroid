@@ -1,5 +1,15 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.inkas001.morago.core.PhraseBank
+import com.inkas001.morago.core.ReplySuggester
+import com.inkas001.morago.core.SmartReply
+import com.inkas001.morago.core.TranslationMemory
 import androidx.compose.material.icons.filled.Save
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -66,6 +76,11 @@ data class Line(
     val aiLate: Boolean = false,
     /** AI 가 번역한 줄 (저장 파일에 [AI]/[기기] 표시) */
     val byAI: Boolean = false,
+    /** 저장해 둔 AI 번역을 다시 씀 ([저장]) */
+    val byMemory: Boolean = false,
+    /** 입력 카드: 이 말에 대한 추천 답변 */
+    val replies: List<SmartReply> = emptyList(),
+    val replyPending: Boolean = false,
     /** 뜻 없는 소리로 판단: 번역·읽기 안 함 */
     val noise: Boolean = false,
     /** 소리로 다 읽음 */
@@ -254,9 +269,13 @@ object InterpreterModel {
             val arr = org.json.JSONArray(file!!.readText())
             val loaded = (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
+                val ra = o.optJSONArray("replies")
+                val replies = if (ra == null) emptyList() else (0 until ra.length()).map { k ->
+                    val r = ra.getJSONObject(k); SmartReply(r.optString("t"), r.optString("m"), r.optString("r"))
+                }
                 Line(id = o.getString("id"), original = o.getString("original"), translated = o.getString("translated"),
                     fromId = o.optString("fromId"), toId = o.optString("toId"),
-                    final = true, spoken = true, typed = true)
+                    final = true, spoken = true, typed = true, replies = replies)
             }
             lines.addAll(0, loaded)
         } catch (_: Exception) {}
@@ -264,8 +283,10 @@ object InterpreterModel {
     private fun save() {
         val arr = org.json.JSONArray()
         lines.filter { it.typed }.forEach {
+            val ra = org.json.JSONArray()
+            it.replies.forEach { r -> ra.put(org.json.JSONObject().put("t", r.text).put("m", r.meaning).put("r", r.reading)) }
             arr.put(org.json.JSONObject().put("id", it.id).put("original", it.original).put("translated", it.translated)
-                .put("fromId", it.fromId).put("toId", it.toId))
+                .put("fromId", it.fromId).put("toId", it.toId).put("replies", ra))
         }
         try { file?.writeText(arr.toString()) } catch (_: Exception) {}
     }
@@ -479,22 +500,67 @@ object InterpreterModel {
     }
 
     /** 입력칸에서 넣은 문장을 한 줄로 추가 (번역·AI·읽기는 음성과 같음) */
-    fun addTyped(text: String) { finalize(text, typed = true); save() }
+    fun addTyped(text: String) {
+        val id = finalize(text, typed = true)
+        save()
+        if (id != null) makeReplies(id)
+    }
 
-    private fun finalize(textIn: String, typed: Boolean = false) {
+    // ---- 입력 카드의 추천 답변 (Smart Talk 와 같은 방식) ----
+    /** 펼쳐 둔 카드 */
+    val repliesOpen = androidx.compose.runtime.mutableStateListOf<String>()
+    fun toggleReplies(id: String) { if (id in repliesOpen) repliesOpen.remove(id) else repliesOpen.add(id) }
+
+    fun makeReplies(id: String) {
+        val line = lines.firstOrNull { it.id == id } ?: return
+        val heard = if (line.fromId.isNotEmpty()) Lang.find(line.fromId) else their
+        val right = if (line.toId.isNotEmpty()) Lang.find(line.toId) else my
+        val replyLang = ReplySuggester.replyLanguage(heard, right)
+        val meaningLang = if (replyLang.id == heard.id) right else heard
+        // 1) 미리 만든 답변을 바로
+        var basic = PhraseBank.replies(line.original, replyLang)
+        if (meaningLang.id != "ko") basic = basic.map { it.copy(meaning = "") }
+        val aiOn = TranslationService.activeAIEngine != null
+        update(id) { it.copy(replies = basic, replyPending = aiOn) }; save()
+        if (meaningLang.id != "ko" && basic.isNotEmpty()) appScope.launch {
+            val filled = basic.map { r -> r.copy(meaning = try { MlTranslate.translate(r.text, replyLang, meaningLang) } catch (e: Exception) { "" }) }
+            update(id) { if (it.replyPending || it.replies == basic) it.copy(replies = filled) else it }; save()
+        }
+        if (!aiOn) return
+        // 2) AI 답변으로 바꿈
+        val context = lines.filter { it.typed && it.id != id }.takeLast(2).map { it.original }
+        appScope.launch {
+            val r = try { ReplySuggester.suggest(line.original, context, heard, right) } catch (e: Exception) { null }
+            update(id) { if (!r.isNullOrEmpty()) it.copy(replies = r, replyPending = false) else it.copy(replyPending = false) }
+            save()
+        }
+    }
+
+    fun speakReply(lineId: String, i: Int, r: SmartReply, lang: Lang, slow: Boolean = false) {
+        val key = "tr-$lineId-$i"
+        if (!slow && Speaker.speakingId == key) { Speaker.stop(); return }
+        Speaker.speak(r.text, lang, rate = AppSettings.speechRate * (if (slow) 0.75f else 1f), id = key)
+    }
+    fun speakMeaning(lineId: String, i: Int, r: SmartReply, lang: Lang) {
+        val key = "tm-$lineId-$i"
+        if (Speaker.speakingId == key) { Speaker.stop(); return }
+        Speaker.speak(r.meaning, lang, id = key)
+    }
+
+    private fun finalize(textIn: String, typed: Boolean = false): String? {
         partialJob?.cancel()
         // 앞에 남은 쉼표·마침표 지우기 (", Alabama" → "Alabama")
         val text = if (typed) textIn else textIn.trimStart(' ', ',', '.', ';', ':', '?', '!', '、', '。').trim()
         if (!typed && text.none { it.isLetterOrDigit() }) {
             val i = lines.indexOfLast { !it.final }
             if (i >= 0) lines.removeAt(i)
-            return
+            return null
         }
         val i = liveIndex()
         // 군말만 있는 줄 ("Uh, you know?", "Like?"): 번역도 읽기도 안 함
         if (!typed && their.id == "en" && TextPolish.isEnglishFillerOnly(text)) {
             lines[i] = lines[i].copy(original = text, final = true, translated = "", noise = true)
-            return
+            return null
         }
         val line = lines[i].copy(original = text, final = true, typed = typed,
             fromId = if (typed) their.id else "", toId = if (typed) my.id else "")
@@ -507,6 +573,13 @@ object InterpreterModel {
         val engine0 = TranslationService.translationEngine
         if (engine0 != null && !typed) reserveSpeak(id)   // 읽는 순서 자리 잡기
         appScope.launch {
+            // 저장해 둔 AI 번역이 있으면 그걸 먼저 (오프라인에서도, AI 를 켰을 때도)
+            val mem = try { withContext(Dispatchers.IO) { TranslationMemory.lookup(text, from, to) } } catch (e: Exception) { null }
+            if (mem != null) {
+                update(id) { it.copy(translated = mem, byMemory = true) }
+                if (typed) speak(id, mem) else if (engine0 != null) readyToSpeak(id, mem) else speak(id, mem)
+                return@launch
+            }
             val ml = try { deviceTranslate(text, from, to) } catch (e: Exception) { null }
             val engine = engine0
             if (engine != null) {
@@ -522,6 +595,7 @@ object InterpreterModel {
                     readyToSpeak(id, "")
                 } else if (!fast.isNullOrBlank()) {
                     update(id) { it.copy(translated = fast, byAI = true) }
+                    TranslationMemory.put(text, fast, from, to)
                     if (typed) speak(id, fast) else readyToSpeak(id, fast)
                 } else {
                     warnAI()
@@ -530,7 +604,7 @@ object InterpreterModel {
                     else readyToSpeak(id, if (ml != null && backlog() < 3) ml else "")
                     val late = ai.await()
                     if (!late.isNullOrBlank() && late.trim() == TranslationService.NOISE) update(id) { it.copy(translated = "", noise = true, byAI = true) }
-                    else if (!late.isNullOrBlank()) update(id) { it.copy(translated = late, aiLate = true, byAI = true) }
+                    else if (!late.isNullOrBlank()) { update(id) { it.copy(translated = late, aiLate = true, byAI = true) }; TranslationMemory.put(text, late, from, to) }
                     else if (ml == null) update(id) { it.copy(translated = "⚠️ 번역하지 못했습니다") }
                 }
             } else {
@@ -543,12 +617,17 @@ object InterpreterModel {
                 } else update(id) { it.copy(translated = NEED_PACK) }
             }
         }
+        return id
     }
 
     /** AI 없을 때: 영어는 군말·반복을 빼고 번역, 한국어는 띄어쓰기·말투(~습니다)를 다듬음 */
     private suspend fun deviceTranslate(text: String, from: Lang, to: Lang): String {
-        val src = if (from.id == "en") TextPolish.englishBefore(text) else text
+        val src0 = if (from.id == "en") TextPolish.englishBefore(text) else text
+        // 이름·용어 사전: 기기 번역 전에 번역된 말로 바꿔 넣음
+        val terms = try { withContext(Dispatchers.IO) { TranslationMemory.termsIn(src0, from, to) } } catch (e: Exception) { emptyList() }
+        val src = TranslationMemory.applyTermsBefore(src0, terms, from)
         var out = MlTranslate.translate(src, from, to)
+        out = TranslationMemory.applyTermsAfter(out, terms)
         // 기기 번역이 번역하지 못하고 그대로 돌려주면: 쉼표·and 에서 나눠서 다시 번역
         if (out.trim().equals(src.trim(), ignoreCase = true) && src.trim().split(Regex("\\s+")).size > 3) {
             val parts = src.split(Regex(""",\s+|\s+(?=and\s|but\s|because\s|so\s|which\s)""")).filter { it.isNotBlank() }
@@ -651,7 +730,7 @@ object InterpreterModel {
                 l.translated.isBlank() || l.translated.startsWith("⚠️") -> "(번역 없음)"
                 else -> l.translated.trim()
             }
-            val mark = if (l.noise) "" else if (l.byAI) " [AI]" else " [기기]"
+            val mark = if (l.noise) "" else if (l.byMemory) " [저장]" else if (l.byAI) " [AI]" else " [기기]"
             "${l.original.trim()}\n$t$mark"
         }
         return head + "\n\n" + body + "\n"
@@ -976,6 +1055,9 @@ private fun LineMenu(line: Line, open: Boolean, onDismiss: () -> Unit) {
         DropdownMenuItem(text = { Text("번역 복사") }, leadingIcon = { Icon(Icons.Filled.FileCopy, null, tint = MColors.purple) }, onClick = {
             onDismiss(); cm.setPrimaryClip(ClipData.newPlainText("Morago", line.translated)); toast(context, "번역을 복사했습니다")
         })
+        if (line.typed) DropdownMenuItem(text = { Text("답변 다시 만들기") }, leadingIcon = { Icon(Icons.Filled.Refresh, null, tint = MColors.purple) }, onClick = {
+            onDismiss(); InterpreterModel.makeReplies(line.id); if (line.id !in InterpreterModel.repliesOpen) InterpreterModel.toggleReplies(line.id)
+        })
         DropdownMenuItem(text = { Text("삭제", color = Color(0xFFFF3B30)) }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, null, tint = MColors.purple) }, onClick = {
             onDismiss(); InterpreterModel.deleteLine(line.id)
         })
@@ -1054,8 +1136,56 @@ private fun TypedCard(line: Line) {
                 WaveText(line.translated.ifBlank { "번역 중…" }, speaking = speaking,
                     onWave = if (m.selecting || needsPack || line.translated.isBlank()) null else ({ m.replay(line) }),
                     color = if (needsPack) Color(0xFFFF3B30) else Color(0xFF1C1C1E))
+                if (line.replies.isNotEmpty() || line.replyPending) TypedReplies(line)
             }
             LineMenu(line, menu) { menu = false }
+        }
+    }
+}
+
+/** 입력 카드 안 추천 답변: 처음엔 접혀 있고, 누르면 펼침 */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TypedReplies(line: Line) {
+    val m = InterpreterModel
+    val open = line.id in m.repliesOpen
+    val heard = if (line.fromId.isNotEmpty()) Lang.find(line.fromId) else AppSettings.theirLang
+    val right = if (line.toId.isNotEmpty()) Lang.find(line.toId) else AppSettings.myLang
+    val replyLang = ReplySuggester.replyLanguage(heard, right)
+    val meaningLang = if (replyLang.id == heard.id) right else heard
+    HorizontalDivider(Modifier.padding(top = 10.dp), color = Color(0xFFE5E5EA))
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(enabled = !m.selecting) { m.toggleReplies(line.id) }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.ChatBubbleOutline, null, tint = MColors.purple, modifier = Modifier.size(16.dp))
+        Text(" 답변 추천", fontSize = 14.sp, color = MColors.purple, fontWeight = FontWeight.SemiBold)
+        if (line.replyPending) Text("  ✨AI 답변 만드는 중…", fontSize = 11.sp, color = MColors.secondaryText)
+        Spacer(Modifier.weight(1f))
+        Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "접기" else "펼치기",
+            tint = MColors.secondaryText)
+    }
+    if (!open) return
+    if (line.replies.isEmpty()) {
+        Text("답변을 만드는 중입니다…", fontSize = 13.sp, color = MColors.secondaryText, modifier = Modifier.padding(bottom = 4.dp))
+        return
+    }
+    line.replies.forEachIndexed { i, r ->
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFF5F3FF))
+                .combinedClickable(onClick = {}, onLongClick = { if (!m.selecting) m.speakReply(line.id, i, r, replyLang, slow = true) })
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Text("${i + 1}.", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MColors.purple)
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                WaveText(r.text, speaking = Speaker.speakingId == "tr-${line.id}-$i", fontSize = 16.sp,
+                    onWave = if (m.selecting) null else ({ m.speakReply(line.id, i, r, replyLang) }))
+                if (r.meaning.isNotBlank()) WaveText(r.meaning, speaking = Speaker.speakingId == "tm-${line.id}-$i", fontSize = 14.sp,
+                    color = MColors.secondaryText, onWave = if (m.selecting) null else ({ m.speakMeaning(line.id, i, r, meaningLang) }))
+                if (r.reading.isNotBlank()) Text(r.reading, fontSize = 14.sp, color = MColors.purple.copy(alpha = 0.85f))
+            }
         }
     }
 }
@@ -1257,6 +1387,9 @@ private fun InputBox(modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
         if (t.isEmpty()) { TypeInput.preview = ""; return@LaunchedEffect }
         delay(350)
         val from = AppSettings.theirLang; val to = AppSettings.myLang
+        // 저장해 둔 AI 번역이 있으면 바로
+        val mem = try { withContext(Dispatchers.IO) { TranslationMemory.lookup(t, from, to) } } catch (e: Exception) { null }
+        if (mem != null) { TypeInput.preview = mem; return@LaunchedEffect }
         // 먼저 기기 번역 (AI 없을 때는 띄어쓰기·말투 다듬기까지)
         TypeInput.preview = try {
             val src = if (from.id == "en") TextPolish.englishBefore(t) else t

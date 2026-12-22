@@ -296,9 +296,16 @@ object TranslationService {
 
     /** AI(있으면 제한 시간) → 실패하면 구글 기기 번역 */
     suspend fun translate(text: String, from: Lang, to: Lang, aiTimeoutMs: Long = 6000, context: List<String> = emptyList()): String? {
+        // 저장해 둔 AI 번역 먼저
+        try { withContext(Dispatchers.IO) { TranslationMemory.lookup(text, from, to) } }?.let { return it }
         translationEngine?.let { e ->
-            within(aiTimeoutMs) { aiTranslate(text, from, to, context, e) }?.let { if (it.isNotBlank()) return it }
+            within(aiTimeoutMs) { aiTranslate(text, from, to, context, e) }?.let {
+                if (it.isNotBlank() && it.trim() != NOISE) { TranslationMemory.put(text, it, from, to); return it }
+            }
         }
-        return try { MlTranslate.translate(text, from, to) } catch (e: Exception) { null }
+        return try {
+            val terms = withContext(Dispatchers.IO) { TranslationMemory.termsIn(text, from, to) }
+            TranslationMemory.applyTermsAfter(MlTranslate.translate(TranslationMemory.applyTermsBefore(text, terms, from), from, to), terms)
+        } catch (e: Exception) { null }
     }
 }
