@@ -723,7 +723,11 @@ object InterpreterModel {
 
     fun originalText() = lines.filter { it.original.isNotBlank() }.joinToString("\n") { it.original }
     /** 대본처럼: 시간 순서대로 한 줄씩, 원문 아래에 번역 */
-    fun exportText(): String {
+    /** 저장·내보내기에 답변 추천을 넣을지 (마지막 선택 기억) */
+    var exportWithReplies by mutableStateOf(false)
+    val hasReplies: Boolean get() = lines.any { it.typed && it.replies.isNotEmpty() }
+
+    fun exportText(withReplies: Boolean = exportWithReplies): String {
         val head = "Morago 동시통역 · ${AppSettings.theirLang.name} → ${AppSettings.myLang.name} · " +
             java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.KOREA).format(java.util.Date())
         val body = lines.filter { it.original.isNotBlank() }.joinToString("\n\n") { l ->
@@ -733,7 +737,13 @@ object InterpreterModel {
                 else -> l.translated.trim()
             }
             val mark = if (l.noise) "" else if (l.byMemory) " [저장]" else if (l.byAI) " [AI]" else " [기기]"
-            "${l.original.trim()}\n$t$mark"
+            val rep = if (withReplies && l.replies.isNotEmpty())
+                "\n  💬 답변 추천\n" + l.replies.mapIndexed { k, r ->
+                    "  ${k + 1}. ${r.text}" + (if (r.meaning.isNotBlank()) " — ${r.meaning}" else "") +
+                        (if (r.reading.isNotBlank()) " (${r.reading})" else "")
+                }.joinToString("\n")
+            else ""
+            "${l.original.trim()}\n$t$mark$rep"
         }
         return head + "\n\n" + body + "\n"
     }
@@ -756,6 +766,35 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}) {
         } catch (e: Exception) { toast(context, "저장하지 못했습니다") }
     }
     val view = LocalView.current
+    fun doSave() = saveLauncher.launch("Morago_" + java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.KOREA).format(java.util.Date()) + ".txt")
+    fun doShare() {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.exportText())
+        context.startActivity(Intent.createChooser(send, "통역 내용 보내기"))
+    }
+    // 저장·내보내기 전에 '답변 추천 포함' 고르기 (답변 추천이 있는 카드가 있을 때만)
+    var exportAsk by remember { mutableStateOf<String?>(null) }
+    exportAsk?.let { action ->
+        AlertDialog(
+            onDismissRequest = { exportAsk = null },
+            title = { Text(if (action == "save") "대본으로 저장" else "내보내기") },
+            text = {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { m.exportWithReplies = !m.exportWithReplies }
+                    .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = m.exportWithReplies, onCheckedChange = { m.exportWithReplies = it })
+                    Column {
+                        Text("답변 추천 포함", fontSize = 15.sp)
+                        Text("입력 카드의 추천 답변(뜻·발음)도 함께 넣습니다", fontSize = 12.sp, color = MColors.secondaryText)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { exportAsk = null; if (action == "save") doSave() else doShare() }) {
+                    Text(if (action == "save") "저장" else "보내기", color = MColors.purple, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = { TextButton(onClick = { exportAsk = null }) { Text("취소") } },
+        )
+    }
 
     // 내부 소리 통역은 화면을 떠나도 다른 앱 위에서 계속
     DisposableEffect(Unit) {
@@ -977,12 +1016,11 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}) {
                             })
                             DropdownMenuItem(text = { Text("대본으로 저장 (.txt)") }, leadingIcon = { Icon(Icons.Filled.Save, null) }, onClick = {
                                 menuOpen = false
-                                saveLauncher.launch("Morago_" + java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.KOREA).format(java.util.Date()) + ".txt")
+                                if (m.hasReplies) exportAsk = "save" else doSave()
                             })
                             DropdownMenuItem(text = { Text("내보내기") }, leadingIcon = { Icon(Icons.Filled.Share, null) }, onClick = {
                                 menuOpen = false
-                                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, m.exportText())
-                                context.startActivity(Intent.createChooser(send, "통역 내용 보내기"))
+                                if (m.hasReplies) exportAsk = "share" else doShare()
                             })
                             DropdownMenuItem(text = { Text("모두 지우기") }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, null) }, onClick = {
                                 menuOpen = false; m.clearAll()
