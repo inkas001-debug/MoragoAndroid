@@ -1,5 +1,6 @@
 package com.inkas001.morago.ui
 
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.People
 import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.filled.CameraAlt
@@ -753,7 +754,7 @@ object InterpreterModel {
 // MARK: - 동시통역 화면 (세로: 위 원문 / 아래 번역 · 가로: 왼쪽 원문 / 오른쪽 번역)
 
 @Composable
-fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConversation: () -> Unit = {}) {
+fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConversation: () -> Unit = {}, openSettings: () -> Unit = {}) {
     val context = LocalContext.current
     val m = InterpreterModel
     val withMic = rememberWithMic { m.errorMessage = "마이크 권한을 허용해야 통역할 수 있습니다." }
@@ -946,6 +947,14 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
                 }, filled = false)
                 Spacer(Modifier.weight(1f))
                 InterpreterAIChip()
+                // 설정 (AI 버튼과 같은 높이의 둥근 버튼). 통역 중에는 흐리게
+                Box(
+                    Modifier.padding(start = 2.dp, end = 4.dp).alpha(if (m.isRunning) 0.35f else 1f)
+                        .clip(RoundedCornerShape(50)).background(Color(0xFFE5E5EA))
+                        .clickable(enabled = !m.isRunning) { openSettings() }
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.Settings, "설정", tint = Color(0xFF3A3A3C), modifier = Modifier.size(16.dp)) }
             }
         }
 
