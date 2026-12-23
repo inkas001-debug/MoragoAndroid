@@ -78,7 +78,8 @@ class ProcessTextActivity : ComponentActivity() {
     @Composable
     private fun MorTranslateCard(text: String, editable: Boolean) {
         val context = this
-        val my = AppSettings.myLang
+        val my = ChatAssist.mine()          // 한국어 쪽
+        val foreign = ChatAssist.foreign()  // 외국어 쪽
         var from by remember { mutableStateOf<Lang?>(null) }
         var to by remember { mutableStateOf<Lang?>(null) }
         var result by remember { mutableStateOf<String?>(null) }
@@ -91,8 +92,9 @@ class ProcessTextActivity : ComponentActivity() {
             result = null; failed = false; replies = emptyList(); options = emptyList()
             if (from == null) {
                 // 짐작하지 않음: 받은 글(읽기 전용·복사)은 왼쪽 → 오른쪽, 내가 쓰는 입력칸은 오른쪽 → 왼쪽
-                from = if (editable) my else AppSettings.theirLang
-                to = if (editable) AppSettings.theirLang else my
+                // 받은 글은 외국어 → 한국어, 내가 쓰는 입력칸은 한국어 → 외국어
+                from = if (editable) my else foreign
+                to = if (editable) foreign else my
             }
             val f = from!!; val t = to!!
             val mine = f.id == my.id
@@ -148,7 +150,7 @@ class ProcessTextActivity : ComponentActivity() {
                     }
                     // 내 답장: 다른 표현
                     options.forEach { o ->
-                        OptionRow(o.style, o.text, o.meaning, editable, onCopy = { copy(o.text); ChatAssist.remember(text, o.text); finish() },
+                        OptionRow(o.style, o.text, o.meaning, editable, onCopy = { ChatAssist.remember(text, o.text); insertToChat(o.text) },
                             onReplace = { ChatAssist.remember(text, o.text); setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, o.text)); finish() })
                     }
                     // 받은 메시지: 추천 답변 + 복사
@@ -157,7 +159,7 @@ class ProcessTextActivity : ComponentActivity() {
                             fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
                         replies.forEach { r ->
                             OptionRow(null, r.text, listOf(r.meaning, r.reading).filter { it.isNotBlank() }.joinToString(" · "), false,
-                                onCopy = { copy(r.text); finish() }, onReplace = {})
+                                onCopy = { insertToChat(r.text) }, onReplace = {})
                         }
                     }
                 }
@@ -166,16 +168,7 @@ class ProcessTextActivity : ComponentActivity() {
                     verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { finish() }) { Text("닫기", color = MColors.secondaryText) }
                     if (r != null) {
-                        TextButton(onClick = { copy(r); finish() }) { Text("복사", color = MColors.purple) }
-                        if (!editable) TextButton(onClick = {
-                            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, r), "보내기"))
-                            finish()
-                        }) { Text("보내기", color = MColors.purple) }
-                        if (!editable && from?.id != my.id) TextButton(onClick = {
-                            startActivity(Intent(context, MainActivity::class.java).putExtra("importText", text)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                            finish()
-                        }) { Text("Morago", color = MColors.purple) }
+                        TextButton(onClick = { insertToChat(r) }) { Text("번역 넣기", color = MColors.purple) }
                         if (editable) Button(onClick = {
                             setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, r)); finish()
                         }, colors = ButtonDefaults.buttonColors(containerColor = MColors.purple)) { Text("바꿔 넣기") }
@@ -183,6 +176,19 @@ class ProcessTextActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * 고른 문장을 채팅 입력칸에 바로 넣기.
+     * 답장 번역 버튼(접근성)이 켜져 있으면 창을 닫고 채팅 앱 입력칸에 직접 넣고,
+     * 아니면 복사해 두고 붙여넣기 안내.
+     */
+    private fun insertToChat(t: String) {
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Morago", t))
+        val svc = ReplyButtonService.instance
+        finish()
+        if (svc != null) svc.insertLater(t)
+        else Toast.makeText(this, "복사했습니다 · 입력칸을 길게 눌러 붙여넣기 하세요\n(설정에서 '답장 번역 버튼'을 켜면 바로 들어갑니다)", Toast.LENGTH_LONG).show()
     }
 
     /** 언어 고르기 (누르면 목록) */
@@ -203,14 +209,14 @@ class ProcessTextActivity : ComponentActivity() {
     @Composable
     private fun OptionRow(style: String?, text: String, sub: String, editable: Boolean, onCopy: () -> Unit, onReplace: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFFF5F3FF))
+            .clickable { if (editable) onReplace() else onCopy() }
             .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 if (style != null) Text(style, fontSize = 11.sp, color = MColors.purple)
                 Text(text, fontSize = 16.sp, color = Color(0xFF1C1C1E))
                 if (sub.isNotBlank()) Text(sub, fontSize = 12.sp, color = MColors.secondaryText)
             }
-            if (editable) TextButton(onClick = onReplace) { Text("넣기", color = MColors.purple, fontWeight = FontWeight.SemiBold) }
-            else TextButton(onClick = onCopy) { Text("복사", color = MColors.purple, fontWeight = FontWeight.SemiBold) }
+            Text("넣기", color = MColors.purple, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp))
         }
     }
 }

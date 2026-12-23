@@ -8,13 +8,12 @@ data class SmartReply(val text: String, val meaning: String, val reading: String
 object ReplySuggester {
     class Failure(msg: String) : Exception(msg)
 
-    /** 추천 답변 언어: 짐작하지 않고 언제나 왼쪽(상대) 언어. 뜻은 오른쪽 언어 */
-    @Suppress("UNUSED_PARAMETER")
-    fun replyLanguage(left: Lang, right: Lang): Lang = left
+    /** 추천 답변 언어: 고른 두 언어 중 외국어(한국어가 아닌 쪽). 뜻은 한국어 */
+    fun replyLanguage(left: Lang, right: Lang): Lang = if (left.id == "ko" && right.id != "ko") right else left
 
     suspend fun suggest(heard: String, context: List<String>, heardLang: Lang, rightLang: Lang): List<SmartReply> {
-        val their = heardLang   // 왼쪽(상대) 언어로 답변
-        val my = rightLang      // 오른쪽 언어로 뜻
+        val their = replyLanguage(heardLang, rightLang)          // 외국어로 답변
+        val my = if (their.id == heardLang.id) rightLang else heardLang   // 한국어로 뜻
         val engine = TranslationService.activeAIEngine
             ?: throw Failure("추천 답변은 AI가 필요합니다. 위쪽 ✨AI를 켜 주세요. (설정에서 API 키 저장)")
         // 일본어 발음은 앱이 직접 만들므로 AI 에는 답변과 뜻만 요청 (더 빠름)

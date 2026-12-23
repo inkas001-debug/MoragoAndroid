@@ -33,8 +33,49 @@ class ReplyButtonService : AccessibilityService() {
     private var target: AccessibilityNodeInfo? = null
     private var busy = false
 
+    companion object {
+        /** 켜져 있을 때만 (번역창에서 고른 답장을 채팅 입력칸에 넣을 때 씀) */
+        @Volatile var instance: ReplyButtonService? = null
+    }
+
+    /** 번역창이 닫히고 채팅 앱이 다시 보이면 입력칸에 넣기 */
+    fun insertLater(t: String) {
+        scope.launch {
+            repeat(6) {
+                delay(250)
+                val root = rootInActiveWindow
+                if (root != null && root.packageName?.toString() != packageName) {
+                    val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+                        ?: findEditable(root)
+                    if (node != null) {
+                        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, t) }
+                        if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { toast("입력칸에 넣었습니다 · 전송을 누르세요"); return@launch }
+                    }
+                }
+            }
+            toast("입력칸을 찾지 못해 복사해 두었습니다 · 붙여넣기 하세요")
+        }
+    }
+
+    /** 화면에서 글을 쓸 수 있는 칸 찾기 (아래쪽에 있는 것 우선 = 채팅 입력칸) */
+    private fun findEditable(n: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null; var bestY = -1
+        fun walk(x: AccessibilityNodeInfo?, depth: Int) {
+            if (x == null || depth > 40) return
+            if (x.isEditable && !x.isPassword) {
+                val r = Rect(); x.getBoundsInScreen(r)
+                if (r.bottom > bestY) { bestY = r.bottom; best = x }
+            }
+            for (i in 0 until x.childCount) walk(x.getChild(i), depth + 1)
+        }
+        walk(n, 0)
+        return best
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         AppSettings.init(this)
         TranslationMemory.init(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -172,7 +213,10 @@ class ReplyButtonService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    override fun onUnbind(intent: android.content.Intent?): Boolean { instance = null; return super.onUnbind(intent) }
+
     override fun onDestroy() {
+        instance = null
         hideAll()
         button?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         button = null

@@ -18,12 +18,16 @@ object ChatAssist {
 
     /** 받은 메시지를 번역했을 때 기억 */
     fun recordIncoming(text: String, lang: Lang) {
-        if (lang.id == AppSettings.myLangId) return
+        if (lang.id == mine().id) return
         synchronized(recent) { recent.addLast(text.take(300)); while (recent.size > 6) recent.removeFirst() }
     }
 
-    /** 내 답장을 보낼 언어: 언제나 왼쪽(상대) 언어 */
-    fun replyTarget(): Lang = AppSettings.theirLang
+    /** 고른 두 언어 중 외국어(상대)와 한국어(나). 위치(왼쪽·오른쪽)와 상관없음, 글자로 짐작하지 않음 */
+    fun foreign(): Lang = ReplySuggester.replyLanguage(AppSettings.theirLang, AppSettings.myLang)
+    fun mine(): Lang = if (foreign().id == AppSettings.theirLangId) AppSettings.myLang else AppSettings.theirLang
+
+    /** 내 답장을 보낼 언어 = 외국어 */
+    fun replyTarget(): Lang = foreign()
 
     private fun toneText() = when (AppSettings.chatTone) {
         "friend" -> "casual and friendly, like texting a friend"
@@ -47,7 +51,7 @@ object ChatAssist {
 
     /** 가장 자연스러운 답장 하나. AI 가 없으면 기기 번역 */
     suspend fun translateReply(text: String): String? {
-        val my = AppSettings.myLang; val target = replyTarget()
+        val my = mine(); val target = replyTarget()
         TranslationMemory.lookup(text, my, target)?.let { return it }
         val engine = TranslationService.activeAIEngine
         if (engine != null) {
@@ -63,7 +67,7 @@ object ChatAssist {
 
     /** 고를 수 있게 2~3가지 */
     suspend fun replyOptions(text: String): List<Option> {
-        val my = AppSettings.myLang; val target = replyTarget()
+        val my = mine(); val target = replyTarget()
         val engine = TranslationService.activeAIEngine
             ?: return listOfNotNull(translateReply(text)?.let { Option(it, "기기 번역", text) })
         val raw = TranslationService.within(15000) { AIClient.complete(engine, system(my, target, true), text, maxTokens = 600) } ?: return emptyList()
@@ -80,7 +84,7 @@ object ChatAssist {
 
     /** 고른 답장을 저장해서 비슷한 답장에 다시 씀 */
     fun remember(original: String, chosen: String) =
-        TranslationMemory.put(original, chosen, AppSettings.myLang, replyTarget())
+        TranslationMemory.put(original, chosen, mine(), replyTarget())
 
     @Suppress("unused") private fun unused(a: JSONArray) = a
 }
