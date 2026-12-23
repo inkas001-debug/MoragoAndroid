@@ -97,6 +97,7 @@ fun SettingsScreen(onBack: () -> Unit, openSetup: () -> Unit = {}) {
                             s.waitFull) { s.updateWaitFull(it) }
                     }
                 }
+                item { OtherAppsSection() }
                 item { VersionSection() }
                 item { Spacer(Modifier.navigationBarsPadding()) }
             }
@@ -198,26 +199,65 @@ private fun VoiceSection() {
     val voices = remember(lang.id, Speaker.ready, s.ttsEngine) { Speaker.voices(lang) }
     var chosen by remember(lang.id, s.ttsEngine) { mutableStateOf(s.voiceName(lang.id)) }
     var filter by remember { mutableStateOf("전체") }
-    Section("AI 음성 (자연스러운 목소리)") {
-        val ctx = LocalContext.current
-        ToggleRow("AI 음성 사용", "입력 카드·답변 추천·대화 번역을 사람 같은 목소리로 읽습니다. Gemini 키가 필요하고, 문장마다 1~2초 늦습니다. " +
-            "동시통역 실시간 읽기와 오프라인일 때는 폰 음성을 씁니다.", s.aiVoice) {
-            if (it && !s.hasKey(com.inkas001.morago.core.Engine.GEMINI))
-                Toast.makeText(ctx, "AI 번역에서 Gemini API 키를 먼저 넣어 주세요", Toast.LENGTH_LONG).show()
-            else s.updateAiVoice(it)
+    // 읽어 주는 목소리: 폰 음성 / AI 음성 중 하나 (하나의 묶음으로)
+    val ctx = LocalContext.current
+    Section("읽어 주는 목소리") {
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(50)).background(MColors.page).padding(3.dp)) {
+            listOf(false to "폰 음성 (무료·오프라인)", true to "AI 음성 (자연스러움)").forEach { (ai, label) ->
+                val sel = s.aiVoice == ai
+                Text(label, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    color = if (sel) Color.White else MColors.purple, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
+                        .clickable {
+                            if (ai && !s.hasKey(com.inkas001.morago.core.Engine.GEMINI))
+                                Toast.makeText(ctx, "AI 음성은 Gemini 키가 필요합니다. 위 'AI 번역'에서 Gemini 키를 넣어 주세요", Toast.LENGTH_LONG).show()
+                            else s.updateAiVoice(ai)
+                        }.padding(vertical = 9.dp))
+            }
         }
         if (s.aiVoice) {
+            Text("입력 카드·답변 추천·대화 번역을 사람 같은 목소리로 읽습니다 (Gemini). 문장마다 1~2초 늦고, 실패하거나 오프라인이면 폰 음성으로 읽습니다.",
+                fontSize = 12.sp, color = MColors.secondaryText)
             Divider()
             val names = com.inkas001.morago.core.AiVoice.voices
             PickerRow("목소리", names.firstOrNull { it.first == s.aiVoiceName }?.let { "${it.first} (${it.second})" } ?: s.aiVoiceName,
                 names.map { "${it.first} (${it.second})" }) { i -> s.updateAiVoiceName(names[i].first) }
-            OutlinedButton(onClick = {
-                com.inkas001.morago.core.Speaker.speak(com.inkas001.morago.core.Speaker.sample(s.myLang), s.myLang, id = "ai-sample")
-            }, modifier = Modifier.padding(top = 6.dp)) { Text("들어보기") }
-            com.inkas001.morago.core.AiVoice.lastError?.let { Text(it, fontSize = 12.sp, color = Color(0xFFFF3B30)) }
+            Divider()
+            ToggleRow("동시통역에도 AI 음성", "실시간 통역도 AI 목소리로 읽습니다. 문장마다 늦어져 밀릴 수 있어요. 끄면 동시통역은 폰 음성.",
+                s.aiVoiceLive) { s.updateAiVoiceLive(it) }
+            Divider()
+            var test by remember { mutableStateOf<String?>(null) }
+            var testing by remember { mutableStateOf(false) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = {
+                    testing = true; test = null
+                    com.inkas001.morago.ui.appScope.launch {
+                        val t0 = System.currentTimeMillis()
+                        val a = com.inkas001.morago.core.AiVoice.synth(Speaker.sample(s.myLang) + " " + System.currentTimeMillis() % 10)
+                        val ms = System.currentTimeMillis() - t0
+                        testing = false
+                        test = if (a == null) "✗ " + (com.inkas001.morago.core.AiVoice.lastError ?: "응답 없음")
+                        else {
+                            Speaker.speak(Speaker.sample(s.myLang), s.myLang, id = "ai-sample")
+                            "✓ %.1f초 · %s · %s".format(ms / 1000f, com.inkas001.morago.core.AiVoice.goodModel ?: "", s.aiVoiceName)
+                        }
+                    }
+                }, enabled = !testing) { Text(if (testing) "시험 중…" else "들어보기 · 연결 시험") }
+            }
+            test?.let { Text(it, fontSize = 12.sp, color = if (it.startsWith("✓")) MColors.purple else Color(0xFFFF3B30), modifier = Modifier.padding(top = 4.dp)) }
+            Divider()
+            SliderRow("속도", s.speechRate, 0.5f..1.6f) { s.updateSpeechRate(it) }
         }
     }
-    Section("번역 음성") {
+    if (s.aiVoice) {
+        // AI 음성일 때도 폰 음성은 대신 읽을 때 쓰이므로 접어서 둠
+        var showPhone by remember { mutableStateOf(false) }
+        TextButton(onClick = { showPhone = !showPhone }) {
+            Text(if (showPhone) "폰 음성 설정 접기 ▴" else "폰 음성 설정 (대신 읽을 때·동시통역) ▾", color = MColors.secondaryText, fontSize = 13.sp)
+        }
+        if (!showPhone) return
+    }
+    Section(if (s.aiVoice) "폰 음성" else "폰 음성 설정") {
         if (engines.size > 1) {
             val names = listOf("폰 기본") + engines.map { it.label }
             val current = engines.firstOrNull { it.name == s.ttsEngine }?.label ?: "폰 기본"
@@ -355,5 +395,31 @@ private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRan
             Text("%.2f".format(value), fontSize = 13.sp, color = MColors.secondaryText)
         }
         Slider(value = value, onValueChange = onChange, valueRange = range)
+    }
+}
+
+/** 다른 앱에서 번역: 빠른 설정 타일 추가 */
+@Composable
+private fun OtherAppsSection() {
+    val ctx = LocalContext.current
+    Section("다른 앱에서 번역") {
+        Text("채팅 앱에서 글을 '복사' → 화면 위를 내려 'Morago 번역' 타일을 누르면 번역·답변 추천을 봅니다. " +
+            "복사한 뒤 Morago를 열어도 번역할지 물어봅니다.", fontSize = 12.sp, color = MColors.secondaryText)
+        OutlinedButton(onClick = {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                val sbm = ctx.getSystemService(android.app.StatusBarManager::class.java)
+                sbm?.requestAddTileService(
+                    android.content.ComponentName(ctx, com.inkas001.morago.MoragoTile::class.java),
+                    "Morago 번역", android.graphics.drawable.Icon.createWithResource(ctx, android.R.drawable.ic_menu_edit),
+                    ctx.mainExecutor) { r ->
+                    val msg = when (r) {
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "빠른 설정에 추가했습니다"
+                        android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "이미 추가되어 있습니다"
+                        else -> null
+                    }
+                    msg?.let { Toast.makeText(ctx, it, Toast.LENGTH_SHORT).show() }
+                }
+            } else Toast.makeText(ctx, "화면 위를 두 번 내려 ⋮(또는 연필) → 버튼 편집에서 'Morago 번역'을 끌어다 놓으세요", Toast.LENGTH_LONG).show()
+        }, modifier = Modifier.padding(top = 8.dp)) { Text("빠른 설정에 'Morago 번역' 추가") }
     }
 }

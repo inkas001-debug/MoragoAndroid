@@ -195,7 +195,7 @@ object Speaker {
                 }
                 speakDevice(text, lang, rate, id); return@launch
             }
-            try { AiVoice.play(audio.first, audio.second, (rate / AppSettings.speechRate.coerceAtLeast(0.1f)).coerceIn(0.5f, 2f)) } catch (_: Exception) {}
+            try { AiVoice.play(audio.first, audio.second, rate.coerceIn(0.5f, 2f)) } catch (_: Exception) {}
             if (speakingId == sid) {
                 active = false; speakingId = null
                 onItemDone?.invoke(sid)
@@ -250,6 +250,18 @@ object Speaker {
         active = true
         speakingId = item.id
         if (!wasActive) onSpeakingChanged?.invoke(true)
+        // 동시통역도 AI 음성 (설정에서 켰을 때). 늦거나 실패하면 폰 음성
+        if (AiVoice.usable && AppSettings.aiVoiceLive) {
+            val speed = (item.rate * factor).coerceIn(0.5f, 2f)
+            aiJob = aiScope.launch {
+                val audio = kotlinx.coroutines.withTimeoutOrNull(6000) { AiVoice.synth(item.text) }
+                if (speakingId != item.id) return@launch
+                if (audio == null) { t.speak(item.text, TextToSpeech.QUEUE_FLUSH, Bundle(), "q${System.nanoTime()}"); return@launch }
+                try { AiVoice.play(audio.first, audio.second, speed) } catch (_: Exception) {}
+                if (speakingId == item.id) finished()
+            }
+            return
+        }
         t.speak(item.text, TextToSpeech.QUEUE_FLUSH, Bundle(), "q${System.nanoTime()}")
     }
 

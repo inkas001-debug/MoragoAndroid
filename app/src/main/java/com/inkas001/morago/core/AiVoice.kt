@@ -25,7 +25,7 @@ object AiVoice {
         "Puck" to "남성 · 밝음", "Charon" to "남성 · 차분함", "Fenrir" to "남성 · 힘있음",
     )
     private val models = listOf("gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts")
-    @Volatile private var goodModel: String? = null
+    @Volatile var goodModel: String? = null; private set
 
     /** 켜져 있고 Gemini 키가 있으면 사용 */
     val usable: Boolean get() = AppSettings.aiVoice && AppSettings.hasKey(Engine.GEMINI)

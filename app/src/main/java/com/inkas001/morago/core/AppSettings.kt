@@ -152,6 +152,9 @@ object AppSettings {
     /** AI 음성 (Gemini) — 입력 카드·답변 추천·대화 번역에서 */
     var aiVoice by mutableStateOf(false); private set
     var aiVoiceName by mutableStateOf("Kore"); private set
+    /** 동시통역 실시간 읽기도 AI 음성으로 */
+    var aiVoiceLive by mutableStateOf(false); private set
+    fun updateAiVoiceLive(on: Boolean) { aiVoiceLive = on; prefs.edit().putBoolean("aiVoiceLive", on).apply() }
     fun updateAiVoice(on: Boolean) { aiVoice = on; prefs.edit().putBoolean("aiVoice", on).apply() }
     fun updateAiVoiceName(n: String) { aiVoiceName = n; prefs.edit().putString("aiVoiceName", n).apply() }
     /** 대화 번역 보기: true = 대면(위쪽 뒤집힘), false = 옆으로 나란히 */
@@ -168,6 +171,7 @@ object AppSettings {
         convTheirLangId = prefs.getString("convTheirLang", "ja") ?: "ja"
         convFace = prefs.getBoolean("convFace", false)
         aiVoice = prefs.getBoolean("aiVoice", false)
+        aiVoiceLive = prefs.getBoolean("aiVoiceLive", false)
         aiVoiceName = prefs.getString("aiVoiceName", "Kore") ?: "Kore"
         convMyLangId = prefs.getString("convMyLang", "ko") ?: "ko"
         smartTheirLangId = prefs.getString("smartTheirLang", "ja") ?: "ja"
