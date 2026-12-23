@@ -152,6 +152,9 @@ object AppSettings {
     /** AI 음성 (Gemini) — 입력 카드·답변 추천·대화 번역에서 */
     var aiVoice by mutableStateOf(false); private set
     var aiVoiceName by mutableStateOf("Kore"); private set
+    /** 채팅 도우미 켜기/끄기: 끄면 접근성이 켜져 있어도 팝업·🌐 버튼이 아무것도 안 함 */
+    var chatHelperOn by mutableStateOf(true); private set
+    fun updateChatHelperOn(on: Boolean) { chatHelperOn = on; prefs.edit().putBoolean("chatHelperOn", on).apply() }
     /** 🌐 답장 버튼을 보일 곳: 0 안 보임 · 1 번역 팝업을 쓴 채팅 앱에서만 · 2 모든 앱 */
     var replyButtonMode by mutableStateOf(1); private set
     fun updateReplyButtonMode(m: Int) { replyButtonMode = m; prefs.edit().putInt("replyButtonMode", m).apply() }
@@ -191,6 +194,7 @@ object AppSettings {
         chatTone = prefs.getString("chatTone", "polite") ?: "polite"
         popupOnCopy = prefs.getBoolean("popupOnCopy", true)
         replyButtonMode = prefs.getInt("replyButtonMode", 1)
+        chatHelperOn = prefs.getBoolean("chatHelperOn", true)
         aiVoiceName = prefs.getString("aiVoiceName", "Kore") ?: "Kore"
         convMyLangId = prefs.getString("convMyLang", "ko") ?: "ko"
         smartTheirLangId = prefs.getString("smartTheirLang", "ja") ?: "ja"

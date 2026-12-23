@@ -67,6 +67,9 @@ class ReplyButtonService : AccessibilityService() {
             ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
     } catch (e: Exception) { null }
 
+    /** 채팅 도우미를 껐을 때 떠 있는 것 모두 닫기 */
+    fun stopAll() { popup?.close(); hideAll() }
+
     /** 채팅 앱 위에 번역 팝업 (앱을 바꾸지 않음) */
     fun showPopup(text: String) {
         if (chatInput == null) chatInput = findChatInput()
@@ -146,6 +149,8 @@ class ReplyButtonService : AccessibilityService() {
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e == null) return
+        // 채팅 도우미를 꺼 두면 아무것도 하지 않음
+        if (!AppSettings.chatHelperOn) { hideAll(); return }
         if (popup?.isShowing == true) return   // 팝업이 떠 있는 동안은 무시
         if (e.packageName?.toString() == packageName) { hideAll(); return }   // Morago 자신에서는 안 띄움
         // 채팅에서 메시지를 길게 누르면 그 글을 기억, '복사'를 누르면 번역 창을 띄움

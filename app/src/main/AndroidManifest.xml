@@ -75,6 +75,18 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_config" />
         </service>
+        <!-- 빠른 설정 타일: 채팅 도우미 켜기/끄기 -->
+        <service
+            android:name=".HelperTile"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_send"
+            android:label="채팅 도우미"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
         <!-- 빠른 설정 타일: 복사한 글 번역 -->
         <service
             android:name=".MoragoTile"

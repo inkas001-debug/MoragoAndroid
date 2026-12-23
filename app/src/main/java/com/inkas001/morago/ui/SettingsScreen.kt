@@ -404,6 +404,20 @@ private fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRan
 private fun OtherAppsSection() {
     val ctx = LocalContext.current
     Section("다른 앱에서 번역") {
+        // 채팅 도우미 전체 켜기/끄기 (접근성은 켜 둔 채로)
+        ToggleRow("채팅 도우미", "끄면 복사해도 팝업이 안 뜨고 🌐 버튼도 안 보입니다. 접근성 설정은 그대로라, 다시 켜면 바로 동작합니다.",
+            AppSettings.chatHelperOn) {
+            AppSettings.updateChatHelperOn(it)
+            if (!it) com.inkas001.morago.core.ReplyButtonService.instance?.stopAll()
+        }
+        OutlinedButton(onClick = {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                ctx.getSystemService(android.app.StatusBarManager::class.java)?.requestAddTileService(
+                    android.content.ComponentName(ctx, com.inkas001.morago.HelperTile::class.java), "채팅 도우미",
+                    android.graphics.drawable.Icon.createWithResource(ctx, android.R.drawable.ic_menu_send), ctx.mainExecutor) { }
+            } else Toast.makeText(ctx, "화면 위를 두 번 내려 ⋮ → 버튼 편집에서 '채팅 도우미'를 끌어다 놓으세요", Toast.LENGTH_LONG).show()
+        }, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) { Text("빠른 설정에 '채팅 도우미' 켜기/끄기 추가") }
+        Divider()
         Text("채팅 앱에서 글을 '복사' → 화면 위를 내려 'Morago 번역' 타일을 누르면 번역·답변 추천을 봅니다. " +
             "복사한 뒤 Morago를 열어도 번역할지 물어봅니다.", fontSize = 12.sp, color = MColors.secondaryText)
         OutlinedButton(onClick = {
