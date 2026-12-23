@@ -161,6 +161,7 @@ class ReplyButtonService : AccessibilityService() {
                     val fallback = lastLongText
                     // 지금 채팅 앱의 입력칸을 기억해 둠 (팝업에서 고르면 여기에 넣음)
                     chatPackage = e.packageName?.toString()
+                    chatPackage?.let { AppSettings.addChatApp(it) }   // 이 앱에서는 🌐 버튼도 보이게
                     chatInput = findChatInput()
                     scope.launch {
                         delay(350)   // 복사가 끝날 때까지
@@ -174,6 +175,12 @@ class ReplyButtonService : AccessibilityService() {
             }
         }
         if (busy) return
+        // 🌐 버튼은 설정한 곳에서만: 기본은 번역 팝업을 써 본 채팅 앱에서만
+        val pkg = e.packageName?.toString().orEmpty()
+        when (AppSettings.replyButtonMode) {
+            0 -> { hideButton(); return }
+            1 -> if (pkg !in AppSettings.chatApps()) { hideButton(); return }
+        }
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (node == null || !node.isEditable || node.isPassword) { hideButton(); return }
         val text = node.text?.toString().orEmpty()

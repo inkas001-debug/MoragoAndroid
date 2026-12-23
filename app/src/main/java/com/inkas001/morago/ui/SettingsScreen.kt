@@ -445,6 +445,12 @@ private fun OtherAppsSection() {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(top = 6.dp)) { Text(if (on.value) "접근성 설정 열기" else "켜기 (접근성 설정 열기)") }
         Divider()
+        val modes = listOf("안 보이기", "번역 팝업을 쓴 채팅 앱에서만 (추천)", "모든 앱")
+        PickerRow("🌐 버튼 보이는 곳", modes[AppSettings.replyButtonMode.coerceIn(0, 2)], modes) { i -> AppSettings.updateReplyButtonMode(i) }
+        if (AppSettings.replyButtonMode == 1) TextButton(onClick = {
+            AppSettings.clearChatApps(); Toast.makeText(ctx, "채팅 앱 목록을 비웠습니다", Toast.LENGTH_SHORT).show()
+        }) { Text("채팅 앱 목록 비우기 (${AppSettings.chatApps().size}개)", fontSize = 12.sp, color = MColors.secondaryText) }
+        Divider()
         ToggleRow("복사하면 바로 번역 창", "채팅에서 메시지를 '복사'하면 번역·답변 추천 창이 바로 뜹니다. (답장 번역 버튼이 켜져 있어야 함)",
             AppSettings.popupOnCopy) { AppSettings.updatePopupOnCopy(it) }
         Divider()
