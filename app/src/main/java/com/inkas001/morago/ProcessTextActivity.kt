@@ -74,7 +74,12 @@ class ProcessTextActivity : ComponentActivity() {
         if (t.isEmpty()) {
             Toast.makeText(this, "복사한 글이 없습니다. 채팅에서 글을 '복사'한 뒤 다시 눌러 주세요", Toast.LENGTH_LONG).show()
             finish()
-        } else clipText = t
+        } else {
+            // 답장 번역 버튼이 켜져 있으면: 이 창을 닫고 채팅 앱 위에 바로 팝업 (고르면 채팅 입력칸에 바로)
+            val svc = ReplyButtonService.instance
+            if (svc != null) { finish(); window.decorView.postDelayed({ svc.showPopup(t) }, 250) }
+            else clipText = t
+        }
     }
 
     @Composable
