@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">채팅 입력칸에 한국어로 답장을 쓰면 옆에 🌐 번역 버튼을 띄웁니다. 버튼을 누를 때만 그 입력칸의 글을 읽어 상대 언어로 바꿔 넣습니다. 다른 화면 내용은 읽거나 저장하지 않습니다.</string>
+</resources>

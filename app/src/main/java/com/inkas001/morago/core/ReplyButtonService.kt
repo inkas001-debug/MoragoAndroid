@@ -1,0 +1,182 @@
+package com.inkas001.morago.core
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import kotlinx.coroutines.*
+
+/**
+ * 떠 있는 🌐 번역 버튼.
+ * 채팅 입력칸에 내 언어(한국어)로 쓰면 입력칸 위에 작은 버튼이 뜨고,
+ * - 누르면: 채팅 말투로 자연스럽게 번역해서 입력칸 글을 바꿔 넣음 (전송은 직접)
+ * - 길게 누르면: 2~3가지 표현을 보여 주고 골라서 넣기
+ * 버튼을 눌렀을 때만 그 입력칸 글을 읽음.
+ */
+class ReplyButtonService : AccessibilityService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var wm: WindowManager? = null
+    private var button: TextView? = null
+    private var panel: View? = null
+    private var target: AccessibilityNodeInfo? = null
+    private var busy = false
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        AppSettings.init(this)
+        TranslationMemory.init(this)
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+    }
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    /** 내 언어로 쓴 글인지 (한국어면 한글이 들어 있는지) */
+    private fun looksMine(t: String): Boolean {
+        if (t.isBlank()) return false
+        return if (AppSettings.myLangId == "ko") t.any { it in '\uAC00'..'\uD7A3' || it in '\u3131'..'\u318E' } else true
+    }
+
+    override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        if (e == null || busy) return
+        if (e.packageName?.toString() == packageName) { hideAll(); return }   // Morago 자신에서는 안 띄움
+        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (node == null || !node.isEditable || node.isPassword) { hideButton(); return }
+        val text = node.text?.toString().orEmpty()
+        // 입력칸이 비어 있을 때 보이는 안내 문구(힌트)는 제외
+        val hint = node.hintText?.toString()
+        if (text == hint || !looksMine(text)) { hideButton(); return }
+        target = node
+        showButton(node)
+    }
+
+    private fun showButton(node: AccessibilityNodeInfo) {
+        val r = Rect(); node.getBoundsInScreen(r)
+        val size = dp(40)
+        val lp = (button?.layoutParams as? WindowManager.LayoutParams) ?: WindowManager.LayoutParams(
+            size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START }
+        lp.x = (r.right - size - dp(4)).coerceAtLeast(0)
+        lp.y = if (r.top - size - dp(6) > dp(24)) r.top - size - dp(6) else r.bottom + dp(6)
+        val b = button ?: TextView(this).apply {
+            text = "🌐"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#8E44EC")) }
+            elevation = dp(4).toFloat()
+            setOnClickListener { translateNow() }
+            setOnLongClickListener { showOptions(); true }
+            button = this
+            try { wm?.addView(this, lp) } catch (_: Exception) { button = null }
+        }
+        if (b.parent != null) try { wm?.updateViewLayout(b, lp) } catch (_: Exception) {}
+        b.visibility = View.VISIBLE
+    }
+
+    private fun hideButton() { if (!busy) button?.visibility = View.GONE }
+    private fun hideAll() { hideButton(); closePanel() }
+
+    private fun currentText(): String? {
+        val n = target ?: return null
+        n.refresh()
+        return n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun setText(t: String): Boolean {
+        val n = target ?: return false
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, t) }
+        return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    /** 누르면: 가장 자연스러운 번역으로 바꿔 넣기 */
+    private fun translateNow() {
+        val original = currentText() ?: return
+        busy = true; button?.text = "⋯"
+        scope.launch {
+            val out = try { ChatAssist.translateReply(original) } catch (e: Exception) { null }
+            busy = false; button?.text = "🌐"
+            if (out.isNullOrBlank()) { toast("번역하지 못했습니다 (인터넷·언어팩 확인)"); return@launch }
+            if (!setText(out)) toast("이 입력칸에는 넣을 수 없어 복사했습니다. 붙여넣기 하세요").also { copy(out) }
+            else hideButton()
+        }
+    }
+
+    /** 길게 누르면: 2~3가지 표현 중 고르기 */
+    private fun showOptions() {
+        val original = currentText() ?: return
+        closePanel()
+        busy = true; button?.text = "⋯"
+        scope.launch {
+            val opts = try { ChatAssist.replyOptions(original) } catch (e: Exception) { emptyList() }
+            busy = false; button?.text = "🌐"
+            if (opts.isEmpty()) { toast("표현을 만들지 못했습니다"); return@launch }
+            val box = LinearLayout(this@ReplyButtonService).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(Color.WHITE) }
+                elevation = dp(8).toFloat()
+            }
+            box.addView(TextView(this@ReplyButtonService).apply {
+                text = "골라서 넣기 · ${ChatAssist.replyTarget().name}"
+                setTextColor(Color.parseColor("#8E44EC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            })
+            opts.forEach { o ->
+                box.addView(TextView(this@ReplyButtonService).apply {
+                    text = "${o.style}\n${o.text}" + if (o.meaning.isNotBlank()) "\n${o.meaning}" else ""
+                    setTextColor(Color.parseColor("#1C1C1E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
+                    background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#F5F3FF")) }
+                    setOnClickListener {
+                        ChatAssist.remember(original, o.text)
+                        if (!setText(o.text)) { copy(o.text); toast("복사했습니다. 붙여넣기 하세요") }
+                        closePanel(); hideButton()
+                    }
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            }
+            box.addView(TextView(this@ReplyButtonService).apply {
+                text = "닫기"; gravity = Gravity.END
+                setTextColor(Color.parseColor("#8E8E93")); setPadding(dp(8), dp(10), dp(8), dp(2))
+                setOnClickListener { closePanel() }
+            })
+            val sv = ScrollView(this@ReplyButtonService).apply { addView(box) }
+            val lp = WindowManager.LayoutParams(
+                resources.displayMetrics.widthPixels - dp(32), WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                PixelFormat.TRANSLUCENT).apply { gravity = Gravity.CENTER }
+            try { wm?.addView(sv, lp); panel = sv } catch (_: Exception) {}
+        }
+    }
+
+    private fun closePanel() { panel?.let { try { wm?.removeView(it) } catch (_: Exception) {} }; panel = null }
+
+    private fun copy(t: String) {
+        (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+            .setPrimaryClip(android.content.ClipData.newPlainText("Morago", t))
+    }
+
+    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
+
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        hideAll()
+        button?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+        button = null
+        scope.cancel()
+        super.onDestroy()
+    }
+}

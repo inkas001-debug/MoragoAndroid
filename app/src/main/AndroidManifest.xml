@@ -62,6 +62,19 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <!-- 떠 있는 🌐 번역 버튼 (채팅 입력칸의 답장을 번역해서 바꿔 넣기) -->
+        <service
+            android:name=".core.ReplyButtonService"
+            android:exported="true"
+            android:label="Morago 답장 번역 버튼"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_config" />
+        </service>
         <!-- 빠른 설정 타일: 복사한 글 번역 -->
         <service
             android:name=".MoragoTile"
