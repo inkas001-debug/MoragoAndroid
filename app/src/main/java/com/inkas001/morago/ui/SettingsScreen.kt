@@ -451,6 +451,6 @@ private fun OtherAppsSection() {
         PickerRow("답장 말투", com.inkas001.morago.core.ChatAssist.tones.firstOrNull { it.first == AppSettings.chatTone }?.second ?: "정중하게",
             com.inkas001.morago.core.ChatAssist.tones.map { it.second }) { i -> AppSettings.updateChatTone(com.inkas001.morago.core.ChatAssist.tones[i].first) }
         val target = com.inkas001.morago.core.ChatAssist.replyTarget()
-        Text("답장 언어: ${target.name} (동시통역 왼쪽 언어)", fontSize = 12.sp, color = MColors.secondaryText)
+        Text("답장 언어: ${target.name} (번역 팝업의 왼쪽 언어를 바꾸면 따라 바뀜)", fontSize = 12.sp, color = MColors.secondaryText)
     }
 }

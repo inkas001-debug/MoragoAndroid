@@ -26,8 +26,10 @@ object ChatAssist {
     fun foreign(): Lang = ReplySuggester.replyLanguage(AppSettings.theirLang, AppSettings.myLang)
     fun mine(): Lang = if (foreign().id == AppSettings.theirLangId) AppSettings.myLang else AppSettings.theirLang
 
-    /** 내 답장을 보낼 언어 = 외국어 */
-    fun replyTarget(): Lang = foreign()
+    /** 채팅 상대 언어: 번역 팝업에서 왼쪽 언어를 바꾸면 그 언어를 기억, 없으면 동시통역의 외국어 */
+    fun replyTarget(): Lang =
+        AppSettings.chatLangId.takeIf { it.isNotBlank() && it != mine().id }?.let { Lang.find(it) } ?: foreign()
+    fun setReplyTarget(l: Lang) { if (l.id != mine().id) AppSettings.updateChatLang(l.id) }
 
     private fun toneText() = when (AppSettings.chatTone) {
         "friend" -> "casual and friendly, like texting a friend"
@@ -50,8 +52,8 @@ object ChatAssist {
     }
 
     /** 가장 자연스러운 답장 하나. AI 가 없으면 기기 번역 */
-    suspend fun translateReply(text: String): String? {
-        val my = mine(); val target = replyTarget()
+    suspend fun translateReply(text: String, target: Lang = replyTarget()): String? {
+        val my = mine()
         TranslationMemory.lookup(text, my, target)?.let { return it }
         val engine = TranslationService.activeAIEngine
         if (engine != null) {
@@ -66,10 +68,10 @@ object ChatAssist {
     }
 
     /** 고를 수 있게 2~3가지 */
-    suspend fun replyOptions(text: String): List<Option> {
-        val my = mine(); val target = replyTarget()
+    suspend fun replyOptions(text: String, target: Lang = replyTarget()): List<Option> {
+        val my = mine()
         val engine = TranslationService.activeAIEngine
-            ?: return listOfNotNull(translateReply(text)?.let { Option(it, "기기 번역", text) })
+            ?: return listOfNotNull(translateReply(text, target)?.let { Option(it, "기기 번역", text) })
         val raw = TranslationService.within(15000) { AIClient.complete(engine, system(my, target, true), text, maxTokens = 600) } ?: return emptyList()
         AIUsage.record(text.length + 300)
         return try {

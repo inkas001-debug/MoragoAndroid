@@ -81,7 +81,7 @@ class ProcessTextActivity : ComponentActivity() {
     private fun MorTranslateCard(text: String, editable: Boolean) {
         val context = this
         val my = ChatAssist.mine()          // 한국어 쪽
-        val foreign = ChatAssist.foreign()  // 외국어 쪽
+        val foreign = ChatAssist.replyTarget()  // 외국어 쪽 (팝업에서 바꾼 언어를 기억)
         var from by remember { mutableStateOf<Lang?>(null) }
         var to by remember { mutableStateOf<Lang?>(null) }
         var result by remember { mutableStateOf<String?>(null) }
@@ -101,7 +101,7 @@ class ProcessTextActivity : ComponentActivity() {
             val f = from!!; val t = to!!
             val mine = f.id == my.id
             val out = try {
-                if (mine && t.id == ChatAssist.replyTarget().id) ChatAssist.translateReply(text)   // 내 답장: 채팅 말투로
+                if (mine) ChatAssist.translateReply(text, t)   // 내 답장: 채팅 말투로
                 else TranslationService.translate(text, f, t, 8000)
             } catch (e: Exception) { null }
             if (out.isNullOrBlank()) { failed = true; return@LaunchedEffect }
@@ -118,7 +118,7 @@ class ProcessTextActivity : ComponentActivity() {
                 }
             } else if (TranslationService.activeAIEngine != null) {
                 // 내 답장: 다른 표현도 2~3가지
-                options = try { ChatAssist.replyOptions(text).filter { it.text != out }.take(2) } catch (e: Exception) { emptyList() }
+                options = try { ChatAssist.replyOptions(text, t).filter { it.text != out }.take(2) } catch (e: Exception) { emptyList() }
             }
         }
         fun copy(t: String) {
@@ -135,9 +135,9 @@ class ProcessTextActivity : ComponentActivity() {
                 // 언어: 눌러서 바꾸기
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Morago 번역  ", fontSize = 13.sp, color = MColors.purple, fontWeight = FontWeight.SemiBold)
-                    LangPick(from) { from = it; round++ }
+                    LangPick(from) { from = it; if (!editable) ChatAssist.setReplyTarget(it); round++ }
                     Text(" → ", fontSize = 13.sp, color = MColors.secondaryText)
-                    LangPick(to) { to = it; round++ }
+                    LangPick(to) { to = it; if (editable) ChatAssist.setReplyTarget(it); round++ }
                 }
                 Text(text, fontSize = 14.sp, color = Color(0xFF8E8E93), maxLines = 3, modifier = Modifier.padding(top = 8.dp))
                 HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Color(0xFFE5E5EA))
@@ -173,7 +173,7 @@ class ProcessTextActivity : ComponentActivity() {
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = mineText, onValueChange = { mineText = it },
-                            placeholder = { Text("${ChatAssist.mine().name}로 답장 쓰기", fontSize = 14.sp) },
+                            placeholder = { Text("${to?.name ?: ChatAssist.mine().name}로 답장 쓰기", fontSize = 14.sp) },
                             modifier = Modifier.weight(1f), maxLines = 3, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp),
                         )
                         Button(
@@ -181,7 +181,8 @@ class ProcessTextActivity : ComponentActivity() {
                                 val src = mineText.trim(); if (src.isEmpty()) return@Button
                                 sending = true
                                 scope.launch {
-                                    val out = try { ChatAssist.translateReply(src) } catch (e: Exception) { null }
+                                    val target = from ?: ChatAssist.replyTarget()   // 팝업 왼쪽 언어로
+                                    val out = try { ChatAssist.translateReply(src, target) } catch (e: Exception) { null }
                                     sending = false
                                     if (out.isNullOrBlank()) Toast.makeText(context, "번역하지 못했습니다", Toast.LENGTH_SHORT).show()
                                     else insertToChat(out)
@@ -190,7 +191,7 @@ class ProcessTextActivity : ComponentActivity() {
                             enabled = !sending && mineText.isNotBlank(),
                             modifier = Modifier.padding(start = 8.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MColors.purple),
-                        ) { Text(if (sending) "…" else "${ChatAssist.foreign().name}로 넣기", fontSize = 13.sp) }
+                        ) { Text(if (sending) "…" else "${(from ?: ChatAssist.replyTarget()).name}로 넣기", fontSize = 13.sp) }
                     }
                 }
                 val r = result
