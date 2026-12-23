@@ -89,9 +89,36 @@ class ReplyButtonService : AccessibilityService() {
         return if (AppSettings.myLangId == "ko") t.any { it in '\uAC00'..'\uD7A3' || it in '\u3131'..'\u318E' } else true
     }
 
+    private var lastLongText: String? = null
+    private var lastPopupAt = 0L
+    private val copyWords = setOf("복사", "복사하기", "텍스트 복사", "copy", "copy text", "コピー", "复制", "複製")
+
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
-        if (e == null || busy) return
+        if (e == null) return
         if (e.packageName?.toString() == packageName) { hideAll(); return }   // Morago 자신에서는 안 띄움
+        // 채팅에서 메시지를 길게 누르면 그 글을 기억, '복사'를 누르면 번역 창을 띄움
+        when (e.eventType) {
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
+                lastLongText = (e.source?.text?.toString() ?: e.text.joinToString(" ")).trim().takeIf { it.isNotEmpty() }
+                return
+            }
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val label = (e.text.joinToString(" ") + " " + (e.contentDescription ?: "")).trim().lowercase()
+                if (AppSettings.popupOnCopy && label in copyWords && System.currentTimeMillis() - lastPopupAt > 1500) {
+                    lastPopupAt = System.currentTimeMillis()
+                    val fallback = lastLongText
+                    scope.launch {
+                        delay(350)   // 복사가 끝날 때까지
+                        startActivity(android.content.Intent(this@ReplyButtonService, com.inkas001.morago.ProcessTextActivity::class.java)
+                            .setAction(com.inkas001.morago.ProcessTextActivity.ACTION_CLIPBOARD)
+                            .putExtra("fallback", fallback)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION))
+                    }
+                    return
+                }
+            }
+        }
+        if (busy) return
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (node == null || !node.isEditable || node.isPassword) { hideButton(); return }
         val text = node.text?.toString().orEmpty()

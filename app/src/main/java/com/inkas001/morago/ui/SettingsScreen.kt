@@ -445,6 +445,9 @@ private fun OtherAppsSection() {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(top = 6.dp)) { Text(if (on.value) "접근성 설정 열기" else "켜기 (접근성 설정 열기)") }
         Divider()
+        ToggleRow("복사하면 바로 번역 창", "채팅에서 메시지를 '복사'하면 번역·답변 추천 창이 바로 뜹니다. (답장 번역 버튼이 켜져 있어야 함)",
+            AppSettings.popupOnCopy) { AppSettings.updatePopupOnCopy(it) }
+        Divider()
         PickerRow("답장 말투", com.inkas001.morago.core.ChatAssist.tones.firstOrNull { it.first == AppSettings.chatTone }?.second ?: "정중하게",
             com.inkas001.morago.core.ChatAssist.tones.map { it.second }) { i -> AppSettings.updateChatTone(com.inkas001.morago.core.ChatAssist.tones[i].first) }
         val target = com.inkas001.morago.core.ChatAssist.replyTarget()

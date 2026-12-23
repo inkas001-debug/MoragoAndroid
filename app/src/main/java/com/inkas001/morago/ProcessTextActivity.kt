@@ -1,5 +1,6 @@
 package com.inkas001.morago
 
+import kotlinx.coroutines.launch
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -68,7 +69,8 @@ class ProcessTextActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || !fromClipboard || clipText != null) return
         val clip = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
-        val t = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        val t = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: intent?.getStringExtra("fallback")?.trim().orEmpty()
         if (t.isEmpty()) {
             Toast.makeText(this, "복사한 글이 없습니다. 채팅에서 글을 '복사'한 뒤 다시 눌러 주세요", Toast.LENGTH_LONG).show()
             finish()
@@ -161,6 +163,34 @@ class ProcessTextActivity : ComponentActivity() {
                             OptionRow(null, r.text, listOf(r.meaning, r.reading).filter { it.isNotBlank() }.joinToString(" · "), false,
                                 onCopy = { insertToChat(r.text) }, onReplace = {})
                         }
+                    }
+                }
+                // 한국어로 답장 쓰기 → 외국어로 번역해서 채팅 입력칸에 바로 넣기
+                if (!editable) {
+                    var mineText by remember { mutableStateOf("") }
+                    var sending by remember { mutableStateOf(false) }
+                    val scope = rememberCoroutineScope()
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = mineText, onValueChange = { mineText = it },
+                            placeholder = { Text("${ChatAssist.mine().name}로 답장 쓰기", fontSize = 14.sp) },
+                            modifier = Modifier.weight(1f), maxLines = 3, textStyle = androidx.compose.ui.text.TextStyle(fontSize = 15.sp),
+                        )
+                        Button(
+                            onClick = {
+                                val src = mineText.trim(); if (src.isEmpty()) return@Button
+                                sending = true
+                                scope.launch {
+                                    val out = try { ChatAssist.translateReply(src) } catch (e: Exception) { null }
+                                    sending = false
+                                    if (out.isNullOrBlank()) Toast.makeText(context, "번역하지 못했습니다", Toast.LENGTH_SHORT).show()
+                                    else insertToChat(out)
+                                }
+                            },
+                            enabled = !sending && mineText.isNotBlank(),
+                            modifier = Modifier.padding(start = 8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MColors.purple),
+                        ) { Text(if (sending) "…" else "${ChatAssist.foreign().name}로 넣기", fontSize = 13.sp) }
                     }
                 }
                 val r = result
