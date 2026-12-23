@@ -438,7 +438,7 @@ private fun OtherAppsSection() {
         }
         Text("답장 번역 버튼 " + if (on.value) "· 켜짐 ✓" else "· 꺼짐", fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp))
         Text("채팅 입력칸에 한국어로 답장을 쓰면 옆에 🌐 버튼이 뜹니다. 누르면 채팅 말투로 번역해서 바꿔 넣고, 길게 누르면 2~3가지 표현 중에 고릅니다. " +
-            "답장 언어는 마지막으로 'Morago 번역'한 받은 메시지의 언어를 따릅니다. 켜려면 접근성에서 'Morago 답장 번역 버튼'을 켜 주세요.",
+            "답장 언어는 동시통역 화면의 왼쪽 언어입니다. 켜려면 접근성에서 'Morago 답장 번역 버튼'을 켜 주세요.",
             fontSize = 12.sp, color = MColors.secondaryText)
         OutlinedButton(onClick = {
             ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -448,6 +448,6 @@ private fun OtherAppsSection() {
         PickerRow("답장 말투", com.inkas001.morago.core.ChatAssist.tones.firstOrNull { it.first == AppSettings.chatTone }?.second ?: "정중하게",
             com.inkas001.morago.core.ChatAssist.tones.map { it.second }) { i -> AppSettings.updateChatTone(com.inkas001.morago.core.ChatAssist.tones[i].first) }
         val target = com.inkas001.morago.core.ChatAssist.replyTarget()
-        Text("지금 답장 언어: ${target.name}", fontSize = 12.sp, color = MColors.secondaryText)
+        Text("답장 언어: ${target.name} (동시통역 왼쪽 언어)", fontSize = 12.sp, color = MColors.secondaryText)
     }
 }

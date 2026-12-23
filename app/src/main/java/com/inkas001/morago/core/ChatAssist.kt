@@ -19,13 +19,11 @@ object ChatAssist {
     /** 받은 메시지를 번역했을 때 기억 */
     fun recordIncoming(text: String, lang: Lang) {
         if (lang.id == AppSettings.myLangId) return
-        AppSettings.updateChatLang(lang.id)
         synchronized(recent) { recent.addLast(text.take(300)); while (recent.size > 6) recent.removeFirst() }
     }
 
-    /** 내 답장을 보낼 언어 */
-    fun replyTarget(): Lang =
-        AppSettings.chatLangId.takeIf { it.isNotBlank() && it != AppSettings.myLangId }?.let { Lang.find(it) } ?: AppSettings.theirLang
+    /** 내 답장을 보낼 언어: 언제나 왼쪽(상대) 언어 */
+    fun replyTarget(): Lang = AppSettings.theirLang
 
     private fun toneText() = when (AppSettings.chatTone) {
         "friend" -> "casual and friendly, like texting a friend"

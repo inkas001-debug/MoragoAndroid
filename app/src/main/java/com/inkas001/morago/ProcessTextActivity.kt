@@ -90,11 +90,9 @@ class ProcessTextActivity : ComponentActivity() {
         LaunchedEffect(round) {
             result = null; failed = false; replies = emptyList(); options = emptyList()
             if (from == null) {
-                // 처음: 원문 언어 자동. 내 언어로 쓴 글이면 답장 언어(마지막으로 받은 메시지 언어)로
-                val d = LangDetect.detect(text)
-                val f = if (d == null) AppSettings.theirLang else if (d.mlKitCode == my.mlKitCode) my else d
-                from = f
-                to = if (f.id == my.id) ChatAssist.replyTarget() else my
+                // 짐작하지 않음: 받은 글(읽기 전용·복사)은 왼쪽 → 오른쪽, 내가 쓰는 입력칸은 오른쪽 → 왼쪽
+                from = if (editable) my else AppSettings.theirLang
+                to = if (editable) AppSettings.theirLang else my
             }
             val f = from!!; val t = to!!
             val mine = f.id == my.id
@@ -107,11 +105,11 @@ class ProcessTextActivity : ComponentActivity() {
             if (!mine) {
                 // 받은 메시지: 기억 + 추천 답변 (기본 답변 → AI 답변)
                 ChatAssist.recordIncoming(text, f)
-                val replyLang = ReplySuggester.replyLanguage(f, my)
-                replies = PhraseBank.replies(text, replyLang).take(4)
+                // 답변은 이 글의 언어(왼쪽)로, 뜻은 오른쪽 언어로
+                replies = PhraseBank.replies(text, f).take(4)
                 if (TranslationService.activeAIEngine != null) {
                     repliesBusy = true
-                    try { ReplySuggester.suggest(text, emptyList(), f, my).takeIf { it.isNotEmpty() }?.let { replies = it } } catch (_: Exception) {}
+                    try { ReplySuggester.suggest(text, emptyList(), f, t).takeIf { it.isNotEmpty() }?.let { replies = it } } catch (_: Exception) {}
                     repliesBusy = false
                 }
             } else if (TranslationService.activeAIEngine != null) {
