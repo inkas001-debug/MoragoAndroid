@@ -34,6 +34,32 @@ class ReplyButtonService : AccessibilityService() {
     private var busy = false
 
     private var chatInput: AccessibilityNodeInfo? = null
+    private var chatPackage: String? = null
+
+    /** 채팅 앱의 입력칸 찾기: 메뉴·팝업이 떠 있어도 모든 창을 뒤져서 그 앱 창에서 */
+    private fun findChatInput(): AccessibilityNodeInfo? {
+        rootInActiveWindow?.takeIf { it.packageName?.toString() != packageName }?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            ?.takeIf { it.isEditable && !it.isPassword }?.let { return it }
+        val roots = try { windows.mapNotNull { it.root } } catch (e: Exception) { emptyList() }
+        val pkg = chatPackage
+        val mine = roots.filter { it.packageName?.toString() != packageName && (pkg == null || it.packageName?.toString() == pkg) }
+        for (r in mine + listOfNotNull(rootInActiveWindow)) findEditable(r)?.let { return it }
+        return null
+    }
+
+    /** 입력칸에 글 넣기: 바로 넣기 → 안 되면 붙여넣기(클립보드에 이미 있음) */
+    private fun putInto(n: AccessibilityNodeInfo, t: String): Boolean {
+        n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, t) }
+        if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            n.refresh()
+            if (n.text?.toString()?.contains(t.take(10)) != false) return true
+        }
+        // 일부 앱(직접 만든 입력칸)은 바로 넣기가 안 됨 → 붙여넣기
+        if (n.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return true
+        return false
+    }
     private var popup: ChatPopup? = null
 
     private fun readClip(): String? = try {
@@ -43,7 +69,7 @@ class ReplyButtonService : AccessibilityService() {
 
     /** 채팅 앱 위에 번역 팝업 (앱을 바꾸지 않음) */
     fun showPopup(text: String) {
-        if (chatInput == null) chatInput = rootInActiveWindow?.takeIf { it.packageName?.toString() != packageName }?.let { findEditable(it) }
+        if (chatInput == null) chatInput = findChatInput()
         val p = popup ?: ChatPopup(this, wm ?: return, scope) { t -> insertNow(t) }.also { popup = it }
         hideButton()
         p.show(text)
@@ -52,14 +78,13 @@ class ReplyButtonService : AccessibilityService() {
     /** 고른 문장을 기억해 둔 채팅 입력칸에 바로 넣기 */
     private fun insertNow(t: String) {
         scope.launch {
-            delay(150)
-            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, t) }
-            val saved = chatInput?.takeIf { it.refresh() && it.isEditable }
-            if (saved != null) {
-                saved.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                if (saved.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { toast("입력칸에 넣었습니다 · 전송을 누르세요"); return@launch }
+            repeat(8) { i ->
+                delay(if (i == 0) 200 else 250)
+                val n = chatInput?.takeIf { it.refresh() && it.isEditable } ?: findChatInput()
+                if (n != null && putInto(n, t)) { toast("입력칸에 넣었습니다 · 전송을 누르세요"); return@launch }
+                chatInput = null
             }
-            insertLater(t)
+            toast("입력칸에 넣지 못해 복사해 두었습니다 · 입력칸을 길게 눌러 붙여넣기 하세요")
         }
     }
 
@@ -77,11 +102,7 @@ class ReplyButtonService : AccessibilityService() {
                 if (root != null && root.packageName?.toString() != packageName) {
                     val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
                         ?: findEditable(root)
-                    if (node != null) {
-                        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, t) }
-                        if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { toast("입력칸에 넣었습니다 · 전송을 누르세요"); return@launch }
-                    }
+                    if (node != null && putInto(node, t)) { toast("입력칸에 넣었습니다 · 전송을 누르세요"); return@launch }
                 }
             }
             toast("입력칸을 찾지 못해 복사해 두었습니다 · 붙여넣기 하세요")
@@ -139,7 +160,8 @@ class ReplyButtonService : AccessibilityService() {
                     lastPopupAt = System.currentTimeMillis()
                     val fallback = lastLongText
                     // 지금 채팅 앱의 입력칸을 기억해 둠 (팝업에서 고르면 여기에 넣음)
-                    chatInput = rootInActiveWindow?.let { findEditable(it) }
+                    chatPackage = e.packageName?.toString()
+                    chatInput = findChatInput()
                     scope.launch {
                         delay(350)   // 복사가 끝날 때까지
                         val clip = readClip()
