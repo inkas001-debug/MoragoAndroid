@@ -95,7 +95,7 @@ class ReplyButtonService : AccessibilityService() {
         return n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
     }
 
-    private fun setText(t: String): Boolean {
+    private fun putText(t: String): Boolean {
         val n = target ?: return false
         val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, t) }
         return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
@@ -109,7 +109,7 @@ class ReplyButtonService : AccessibilityService() {
             val out = try { ChatAssist.translateReply(original) } catch (e: Exception) { null }
             busy = false; button?.text = "🌐"
             if (out.isNullOrBlank()) { toast("번역하지 못했습니다 (인터넷·언어팩 확인)"); return@launch }
-            if (!setText(out)) toast("이 입력칸에는 넣을 수 없어 복사했습니다. 붙여넣기 하세요").also { copy(out) }
+            if (!putText(out)) toast("이 입력칸에는 넣을 수 없어 복사했습니다. 붙여넣기 하세요").also { copy(out) }
             else hideButton()
         }
     }
@@ -141,7 +141,7 @@ class ReplyButtonService : AccessibilityService() {
                     background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#F5F3FF")) }
                     setOnClickListener {
                         ChatAssist.remember(original, o.text)
-                        if (!setText(o.text)) { copy(o.text); toast("복사했습니다. 붙여넣기 하세요") }
+                        if (!this@ReplyButtonService.putText(o.text)) { copy(o.text); toast("복사했습니다. 붙여넣기 하세요") }
                         closePanel(); hideButton()
                     }
                 }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
