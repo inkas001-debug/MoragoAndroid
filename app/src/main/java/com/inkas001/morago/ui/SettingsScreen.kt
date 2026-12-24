@@ -487,11 +487,12 @@ private fun OtherAppsSection() {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(top = 6.dp)) { Text(if (on.value) "접근성 설정 열기" else "접근성 열기 (켜기)") }
         Divider()
-        val bmodes = listOf("안 보이기", "채팅 앱에서만", "모든 앱")
+        val bmodes = listOf("안 보이기", "답장 입력할 때만", "항상")
         PickerRow("💬 떠 있는 버튼", bmodes[AppSettings.bubbleMode.coerceIn(0, 2)], bmodes) { i ->
             AppSettings.updateBubbleMode(i); com.inkas001.morago.core.ReplyButtonService.instance?.updateBubble()
         }
-        Text("💬를 누르면 화면의 최근 메시지 중에서 골라 번역하고, 끌어서 메시지 위에 놓으면 그 메시지를 바로 번역합니다.",
+        Text("💬·🌐는 다른 앱에서 입력칸이 열리면 저절로 나타나고, 실시간 통역 중과 Morago 화면에서는 숨습니다. " +
+            "💬를 누르면 화면의 최근 메시지 중에서 골라 번역하고, 끌어서 메시지 위에 놓으면 그 메시지를 바로 번역합니다.",
             fontSize = 12.sp, color = MColors.secondaryText)
         // 진단: 접근성 연결 여부와 💬 상태
         var diag by remember { mutableStateOf<String?>(null) }
@@ -500,7 +501,7 @@ private fun OtherAppsSection() {
             diag = if (svc == null) "✗ 채팅 도우미(접근성)가 연결되어 있지 않습니다. 접근성에서 'Morago 채팅 도우미'를 켜 주세요. " +
                 "(켜져 있는데도 이렇게 나오면 껐다가 다시 켜 주세요)"
             else "✓ 접근성 연결됨 · " + svc.forceBubble()
-        }) { Text("💬 지금 띄워 보기 · 상태 확인", color = MColors.purple, fontSize = 13.sp) }
+        }) { Text("💬 상태 확인 (시험으로 잠깐 띄우기)", color = MColors.purple, fontSize = 13.sp) }
         diag?.let { Text(it, fontSize = 12.sp, color = if (it.startsWith("✓")) MColors.purple else Color(0xFFFF3B30)) }
         Divider()
         val modes = listOf("안 보이기", "번역 팝업을 쓴 채팅 앱에서만 (추천)", "모든 앱")

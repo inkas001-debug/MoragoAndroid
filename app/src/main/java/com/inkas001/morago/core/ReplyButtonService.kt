@@ -174,6 +174,13 @@ class ReplyButtonService : AccessibilityService() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDrop = { t -> startPopupFrom(t) })
         scope.launch { delay(600); refreshBubble() }
+        // 실시간 통역을 켜고 끌 때 💬·🌐 숨기기/다시 보이기
+        scope.launch {
+            androidx.compose.runtime.snapshotFlow { liveNow() }.collect { live ->
+                if (live) { hideAll(); closePopupIfAny() }
+                updateBubble()
+            }
+        }
         // Morago 화면이 보이면 숨기고, 다른 앱으로 가면 다시 보이기
         ReplyButtonServiceHook.onAppVisible = { v -> scope.launch { if (!v) forced = false; updateBubble() } }
     }
@@ -210,13 +217,30 @@ class ReplyButtonService : AccessibilityService() {
     fun updateBubble(pkg: String? = currentPkg) {
         val b = bubble ?: return
         val inMorago = InternalAudio.moragoOnScreen
-        val show = AppSettings.chatHelperOn && popup?.isShowing != true && (forced || !inMorago) &&
+        val show = forced || (AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago && !liveNow() &&
             pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
                 0 -> false
-                1 -> pkg != null && pkg in AppSettings.chatApps()
+                1 -> typing          // 답장을 입력할 때만 (입력칸이 열려 있을 때)
                 else -> true
-            }
+            })
         if (show) b.show() else b.hide()
+    }
+
+    private fun closePopupIfAny() { try { if (popup?.isShowing == true) popup?.close() } catch (_: Exception) {} }
+
+    /** 실시간 통역 중이면 💬·🌐 모두 숨김 */
+    private fun liveNow() = InternalAudio.running || com.inkas001.morago.ui.InterpreterModel.isRunning
+
+    /** 지금 다른 앱에서 입력칸이 열려 있는지 (깜빡이지 않게 닫힘은 늦게 반영) */
+    private var typing = false
+    private var typingOffJob: kotlinx.coroutines.Job? = null
+    private fun setTyping(on: Boolean) {
+        if (on) {
+            typingOffJob?.cancel(); typingOffJob = null
+            if (!typing) { typing = true; updateBubble() }
+        } else if (typing && typingOffJob?.isActive != true) {
+            typingOffJob = scope.launch { delay(1200); typing = false; updateBubble() }
+        }
     }
 
     private fun startPopupFrom(text: String) {
@@ -262,7 +286,9 @@ class ReplyButtonService : AccessibilityService() {
             if (p != null && p != "com.android.systemui" && p != packageName) { currentPkg = p; forced = false; updateBubble(p) }
         }
         if (popup?.isShowing == true) return   // 팝업이 떠 있는 동안은 무시
-        if (e.packageName?.toString() == packageName) { hideAll(); return }   // Morago 자신에서는 안 띄움
+        // 🌐·💬 자신이 그려질 때도 Morago 이름으로 알림이 옴 → 숨기면 깜빡임. 무시만 함
+        if (e.packageName?.toString() == packageName) return
+        if (InternalAudio.moragoOnScreen || liveNow()) { hideAll(); return }
         // 채팅에서 메시지를 길게 누르면 그 글을 기억, '복사'를 누르면 번역 창을 띄움
         when (e.eventType) {
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
@@ -301,7 +327,8 @@ class ReplyButtonService : AccessibilityService() {
             1 -> if (pkg !in AppSettings.chatApps()) { hideButtonSoon(0); return }
         }
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (node == null || !node.isEditable || node.isPassword) { hideButtonSoon(); return }
+        if (node == null || !node.isEditable || node.isPassword) { setTyping(false); hideButtonSoon(); return }
+        setTyping(true)
         val text = node.text?.toString().orEmpty()
         // 입력칸이 비어 있을 때 보이는 안내 문구(힌트)는 제외
         val hint = node.hintText?.toString()

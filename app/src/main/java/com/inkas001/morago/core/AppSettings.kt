@@ -156,8 +156,8 @@ object AppSettings {
     var chatHelperOn by mutableStateOf(true); private set
     fun updateChatHelperOn(on: Boolean) { chatHelperOn = on; prefs.edit().putBoolean("chatHelperOn", on).apply() }
     /** 💬 떠 있는 버튼: 0 안 보임 · 1 채팅 앱에서만 · 2 모든 앱 */
-    var bubbleMode by mutableStateOf(2); private set
-    fun updateBubbleMode(m: Int) { bubbleMode = m; prefs.edit().putInt("bubbleMode", m).apply() }
+    var bubbleMode by mutableStateOf(1); private set   // 0 안 보이기 · 1 답장 입력할 때만 · 2 항상
+    fun updateBubbleMode(m: Int) { bubbleMode = m; prefs.edit().putInt("bubbleMode2", m).apply() }
     /** 🌐 답장 버튼을 보일 곳: 0 안 보임 · 1 번역 팝업을 쓴 채팅 앱에서만 · 2 모든 앱 */
     var replyButtonMode by mutableStateOf(1); private set
     fun updateReplyButtonMode(m: Int) { replyButtonMode = m; prefs.edit().putInt("replyButtonMode", m).apply() }
@@ -198,7 +198,7 @@ object AppSettings {
         popupOnCopy = prefs.getBoolean("popupOnCopy", true)
         replyButtonMode = prefs.getInt("replyButtonMode", 1)
         chatHelperOn = prefs.getBoolean("chatHelperOn", true)
-        bubbleMode = prefs.getInt("bubbleMode", 2)
+        bubbleMode = prefs.getInt("bubbleMode2", 1)
         aiVoiceName = prefs.getString("aiVoiceName", "Kore") ?: "Kore"
         convMyLangId = prefs.getString("convMyLang", "ko") ?: "ko"
         smartTheirLangId = prefs.getString("smartTheirLang", "ja") ?: "ja"
