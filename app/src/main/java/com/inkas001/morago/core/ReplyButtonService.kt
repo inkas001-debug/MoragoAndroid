@@ -26,7 +26,20 @@ import kotlinx.coroutines.*
  * 버튼을 눌렀을 때만 그 입력칸 글을 읽음.
  */
 class ReplyButtonService : AccessibilityService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var guardInstalled = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main +
+        kotlinx.coroutines.CoroutineExceptionHandler { _, t -> noteError(t) })
+
+    /** 오류가 나도 서비스가 죽지 않게: 기록만 남김 (서비스가 죽으면 안드로이드가 접근성을 꺼 버림) */
+    private fun noteError(t: Throwable) {
+        try {
+            android.util.Log.e("Morago", "chat helper error", t)
+            getSharedPreferences("bubble", 0).edit()
+                .putString("lastError", "${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.KOREA).format(java.util.Date())} " +
+                    "${t.javaClass.simpleName}: ${t.message ?: ""} @ ${t.stackTrace.firstOrNull { it.className.contains("morago") } ?: ""}")
+                .apply()
+        } catch (_: Throwable) {}
+    }
     private var wm: WindowManager? = null
     private var button: TextView? = null
     private var panel: View? = null
@@ -129,6 +142,23 @@ class ReplyButtonService : AccessibilityService() {
         return best
     }
 
+    /** 💬·팝업(우리 화면 조각)에서 난 오류는 앱을 죽이지 않고 삼킴 → 접근성이 꺼지지 않음 */
+    private fun installCrashGuard() {
+        if (guardInstalled) return
+        guardInstalled = true
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            while (true) {
+                try { android.os.Looper.loop() }
+                catch (t: Throwable) {
+                    val ours = t.stackTrace.any { s -> listOf("ReplyButtonService", "FloatBubble", "ChatPopup", "ChatAssist").any { s.className.contains(it) } }
+                    if (!ours) throw t
+                    noteError(t)
+                    try { popup?.close(); bubble?.let { it.remove(); updateBubble(currentPkg) } } catch (_: Throwable) {}
+                }
+            }
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         // 가로/세로가 바뀌면 💬를 새 화면 안으로 옮김
@@ -137,6 +167,7 @@ class ReplyButtonService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        installCrashGuard()
         instance = this
         AppSettings.init(this)
         TranslationMemory.init(this)
@@ -217,6 +248,10 @@ class ReplyButtonService : AccessibilityService() {
     private val copyWords = setOf("복사", "복사하기", "텍스트 복사", "copy", "copy text", "コピー", "复制", "複製")
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
+        try { handleEvent(e) } catch (t: Throwable) { noteError(t) }
+    }
+
+    private fun handleEvent(e: AccessibilityEvent?) {
         if (e == null) return
         // 채팅 도우미를 꺼 두면 아무것도 하지 않음
         if (!AppSettings.chatHelperOn) { hideAll(); bubble?.hide(); return }
