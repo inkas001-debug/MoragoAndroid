@@ -143,6 +143,22 @@ class ReplyButtonService : AccessibilityService() {
     private var bubble: FloatBubble? = null
     private var currentPkg: String? = null
 
+    /** 진단: 지금 💬 상태를 글로 */
+    fun bubbleStatus(): String {
+        val b = bubble ?: return "💬 준비 안 됨"
+        return when {
+            b.lastError != null -> b.lastError!!
+            b.visible -> "💬 표시 중 (앱: ${currentPkg ?: "?"})"
+            !AppSettings.chatHelperOn -> "💬 숨김: 채팅 도우미 꺼짐"
+            AppSettings.bubbleMode == 0 -> "💬 숨김: '안 보이기'로 설정됨"
+            currentPkg == packageName -> "💬 숨김: Morago 화면에서는 숨김 (다른 앱으로 가면 보임)"
+            else -> "💬 숨김 (앱: ${currentPkg ?: "?"})"
+        }
+    }
+
+    /** 테스트: 지금 바로 💬 띄우기 (Morago 화면 위에도) */
+    fun forceBubble(): String { bubble?.show(); return bubbleStatus() }
+
     /** 지금 화면의 앱을 다시 보고 💬 보이기/숨기기 (설정을 바꿨을 때 등) */
     fun refreshBubble() {
         val p = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }

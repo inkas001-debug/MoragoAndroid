@@ -476,6 +476,15 @@ private fun OtherAppsSection() {
         }
         Text("💬를 누르면 화면의 최근 메시지 중에서 골라 번역하고, 끌어서 메시지 위에 놓으면 그 메시지를 바로 번역합니다.",
             fontSize = 12.sp, color = MColors.secondaryText)
+        // 진단: 접근성 연결 여부와 💬 상태
+        var diag by remember { mutableStateOf<String?>(null) }
+        TextButton(onClick = {
+            val svc = com.inkas001.morago.core.ReplyButtonService.instance
+            diag = if (svc == null) "✗ 채팅 도우미(접근성)가 연결되어 있지 않습니다. 접근성에서 'Morago 채팅 도우미'를 켜 주세요. " +
+                "(켜져 있는데도 이렇게 나오면 껐다가 다시 켜 주세요)"
+            else "✓ 접근성 연결됨 · " + svc.forceBubble()
+        }) { Text("💬 지금 띄워 보기 · 상태 확인", color = MColors.purple, fontSize = 13.sp) }
+        diag?.let { Text(it, fontSize = 12.sp, color = if (it.startsWith("✓")) MColors.purple else Color(0xFFFF3B30)) }
         Divider()
         val modes = listOf("안 보이기", "번역 팝업을 쓴 채팅 앱에서만 (추천)", "모든 앱")
         PickerRow("🌐 버튼 보이는 곳", modes[AppSettings.replyButtonMode.coerceIn(0, 2)], modes) { i -> AppSettings.updateReplyButtonMode(i) }

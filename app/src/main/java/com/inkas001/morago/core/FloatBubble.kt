@@ -80,8 +80,13 @@ class FloatBubble(
                 else -> false
             }
         }
-        try { wm.addView(v, p); view = v; lp = p } catch (_: Exception) {}
+        try { wm.addView(v, p); view = v; lp = p; lastError = null }
+        catch (e: Exception) { lastError = "💬를 띄우지 못함: ${e.javaClass.simpleName} ${e.message ?: ""}" }
     }
+
+    /** 진단용 */
+    var lastError: String? = null
+    val visible: Boolean get() = view?.visibility == View.VISIBLE && view?.isAttachedToWindow == true
 
     fun hide() { view?.visibility = View.GONE; clearMark() }
 
