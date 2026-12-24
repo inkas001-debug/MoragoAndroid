@@ -32,17 +32,43 @@ class FloatBubble(
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), svc.resources.displayMetrics).toInt()
     private val prefs get() = svc.getSharedPreferences("bubble", 0)
 
+    /** 지금 화면 크기 (가로/세로 회전 반영) */
+    private fun screen(): Pair<Int, Int> {
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val b = wm.currentWindowMetrics.bounds; b.width() to b.height()
+            } else {
+                val pt = android.graphics.Point(); @Suppress("DEPRECATION") wm.defaultDisplay.getRealSize(pt); pt.x to pt.y
+            }
+        } catch (_: Exception) { svc.resources.displayMetrics.let { it.widthPixels to it.heightPixels } }
+    }
+
+    /** 위치는 '왼쪽/오른쪽 + 세로 비율'로 기억 → 화면을 돌려도 화면 안에 */
+    private fun place(p: WindowManager.LayoutParams, size: Int) {
+        val (w, h) = screen()
+        val right = prefs.getBoolean("right", true)
+        val ratio = prefs.getFloat("ratio", 0.55f).coerceIn(0f, 1f)
+        p.x = if (right) w - size - dp(6) else dp(6)
+        val top = dp(40); val bottom = (h - size - dp(60)).coerceAtLeast(top)
+        p.y = (top + (bottom - top) * ratio).toInt()
+    }
+
+    /** 화면 회전 시 호출 */
+    fun fitToScreen() {
+        val v = view ?: return; val p = lp ?: return
+        place(p, dp(46))
+        try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
+    }
+
     fun show() {
-        if (view != null) { view?.visibility = View.VISIBLE; return }
+        if (view != null) { fitToScreen(); view?.visibility = View.VISIBLE; return }
         val size = dp(46)
-        val dm = svc.resources.displayMetrics
         val p = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = prefs.getInt("x", dm.widthPixels - size - dp(6))
-            y = prefs.getInt("y", (dm.heightPixels * 0.55f).toInt())
         }
+        place(p, size)
         val v = TextView(svc).apply {
             text = "💬"; gravity = Gravity.CENTER
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
@@ -95,11 +121,13 @@ class FloatBubble(
     /** 놓으면 가까운 가장자리에 붙고 위치 기억 */
     private fun snapToEdge() {
         val v = view ?: return; val p = lp ?: return
-        val w = svc.resources.displayMetrics.widthPixels
-        p.x = if (p.x + v.width / 2 < w / 2) dp(6) else w - v.width - dp(6)
-        p.y = p.y.coerceIn(dp(40), svc.resources.displayMetrics.heightPixels - v.height - dp(60))
+        val (w, h) = screen()
+        val right = p.x + v.width / 2 >= w / 2
+        val top = dp(40); val bottom = (h - v.height - dp(60)).coerceAtLeast(top + 1)
+        val ratio = ((p.y.coerceIn(top, bottom) - top).toFloat() / (bottom - top)).coerceIn(0f, 1f)
+        prefs.edit().putBoolean("right", right).putFloat("ratio", ratio).apply()
+        place(p, v.width.takeIf { it > 0 } ?: dp(46))
         try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
-        prefs.edit().putInt("x", p.x).putInt("y", p.y).apply()
     }
 
     private fun textOf(n: AccessibilityNodeInfo): String? =

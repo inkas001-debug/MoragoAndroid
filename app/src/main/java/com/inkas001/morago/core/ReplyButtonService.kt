@@ -129,6 +129,12 @@ class ReplyButtonService : AccessibilityService() {
         return best
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // 가로/세로가 바뀌면 💬를 새 화면 안으로 옮김
+        scope.launch { delay(300); bubble?.fitToScreen() }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
