@@ -90,9 +90,9 @@ object InternalAudio {
     /** Morago 화면이 보이는 동안 자막 창 숨기기 */
     var overlayVisibility: ((Boolean) -> Unit)? = null
     /** Morago 화면이 보이는지 (💬는 Morago 화면에서만 숨김) */
-    @Volatile var appVisible = false
+    @Volatile var moragoOnScreen = false
     fun setAppVisible(visible: Boolean) {
-        appVisible = visible
+        moragoOnScreen = visible
         overlayVisibility?.invoke(!visible)
         ReplyButtonServiceHook.onAppVisible?.invoke(visible)
     }

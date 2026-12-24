@@ -153,7 +153,7 @@ class ReplyButtonService : AccessibilityService() {
             b.visible -> "💬 표시 중 (앱: ${currentPkg ?: "?"})"
             !AppSettings.chatHelperOn -> "💬 숨김: 채팅 도우미 꺼짐"
             AppSettings.bubbleMode == 0 -> "💬 숨김: '안 보이기'로 설정됨"
-            InternalAudio.appVisible -> "💬 숨김: Morago 화면에서는 숨김 (다른 앱으로 가면 보임)"
+            InternalAudio.moragoOnScreen -> "💬 숨김: Morago 화면에서는 숨김 (다른 앱으로 가면 보임)"
             else -> "💬 숨김 (앱: ${currentPkg ?: "?"})"
         }
     }
@@ -172,7 +172,7 @@ class ReplyButtonService : AccessibilityService() {
     /** 지금 앱에 맞게 💬 보이기/숨기기 */
     fun updateBubble(pkg: String? = currentPkg) {
         val b = bubble ?: return
-        val inMorago = InternalAudio.appVisible
+        val inMorago = InternalAudio.moragoOnScreen
         val show = AppSettings.chatHelperOn && popup?.isShowing != true && (forced || !inMorago) &&
             pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
                 0 -> false
