@@ -89,7 +89,13 @@ object InternalAudio {
     var paused by mutableStateOf(false)
     /** Morago 화면이 보이는 동안 자막 창 숨기기 */
     var overlayVisibility: ((Boolean) -> Unit)? = null
-    fun setAppVisible(visible: Boolean) { overlayVisibility?.invoke(!visible) }
+    /** Morago 화면이 보이는지 (💬는 Morago 화면에서만 숨김) */
+    @Volatile var appVisible = false
+    fun setAppVisible(visible: Boolean) {
+        appVisible = visible
+        overlayVisibility?.invoke(!visible)
+        ReplyButtonServiceHook.onAppVisible?.invoke(visible)
+    }
     var overlayLarge by mutableStateOf(false)
     fun start(context: Context, resultCode: Int, data: Intent) {
         // 다른 용도로 이미 돌고 있으면 먼저 끄고 새로 시작
@@ -510,3 +516,6 @@ class VoskPcmHearing(private val context: Context) : Hearing {
     override fun pause() {}
     override fun resume() {}
 }
+
+/** Morago 화면이 보이거나 숨을 때 채팅 도우미에 알림 */
+object ReplyButtonServiceHook { @Volatile var onAppVisible: ((Boolean) -> Unit)? = null }

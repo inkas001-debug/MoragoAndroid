@@ -137,6 +137,8 @@ class ReplyButtonService : AccessibilityService() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDrop = { t -> startPopupFrom(t) })
         scope.launch { delay(600); refreshBubble() }
+        // Morago 화면이 보이면 숨기고, 다른 앱으로 가면 다시 보이기
+        ReplyButtonServiceHook.onAppVisible = { v -> scope.launch { if (!v) forced = false; updateBubble() } }
     }
 
     // ---- 💬 떠 있는 버튼 ----
@@ -151,25 +153,27 @@ class ReplyButtonService : AccessibilityService() {
             b.visible -> "💬 표시 중 (앱: ${currentPkg ?: "?"})"
             !AppSettings.chatHelperOn -> "💬 숨김: 채팅 도우미 꺼짐"
             AppSettings.bubbleMode == 0 -> "💬 숨김: '안 보이기'로 설정됨"
-            currentPkg == packageName -> "💬 숨김: Morago 화면에서는 숨김 (다른 앱으로 가면 보임)"
+            InternalAudio.appVisible -> "💬 숨김: Morago 화면에서는 숨김 (다른 앱으로 가면 보임)"
             else -> "💬 숨김 (앱: ${currentPkg ?: "?"})"
         }
     }
 
     /** 테스트: 지금 바로 💬 띄우기 (Morago 화면 위에도) */
-    fun forceBubble(): String { bubble?.show(); return bubbleStatus() }
+    private var forced = false
+    fun forceBubble(): String { forced = true; bubble?.show(); return bubbleStatus() }
 
     /** 지금 화면의 앱을 다시 보고 💬 보이기/숨기기 (설정을 바꿨을 때 등) */
     fun refreshBubble() {
         val p = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
-        if (p != null && p != "com.android.systemui") currentPkg = p
+        if (p != null && p != "com.android.systemui" && p != packageName) currentPkg = p
         updateBubble(currentPkg)
     }
 
     /** 지금 앱에 맞게 💬 보이기/숨기기 */
     fun updateBubble(pkg: String? = currentPkg) {
         val b = bubble ?: return
-        val show = AppSettings.chatHelperOn && popup?.isShowing != true && pkg != packageName &&
+        val inMorago = InternalAudio.appVisible
+        val show = AppSettings.chatHelperOn && popup?.isShowing != true && (forced || !inMorago) &&
             pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
                 0 -> false
                 1 -> pkg != null && pkg in AppSettings.chatApps()
@@ -211,9 +215,10 @@ class ReplyButtonService : AccessibilityService() {
         // 채팅 도우미를 꺼 두면 아무것도 하지 않음
         if (!AppSettings.chatHelperOn) { hideAll(); bubble?.hide(); return }
         // 앱이 바뀌면 💬 보이기/숨기기
+        // (우리 💬·팝업 창이 생길 때 오는 Morago 이름의 알림은 무시: 그래서 💬가 바로 사라졌음)
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val p = e.packageName?.toString()
-            if (p != null && p != "com.android.systemui") { currentPkg = p; updateBubble(p) }
+            if (p != null && p != "com.android.systemui" && p != packageName) { currentPkg = p; forced = false; updateBubble(p) }
         }
         if (popup?.isShowing == true) return   // 팝업이 떠 있는 동안은 무시
         if (e.packageName?.toString() == packageName) { hideAll(); return }   // Morago 자신에서는 안 띄움
