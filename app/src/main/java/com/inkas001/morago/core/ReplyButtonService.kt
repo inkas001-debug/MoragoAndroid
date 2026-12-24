@@ -68,13 +68,15 @@ class ReplyButtonService : AccessibilityService() {
     } catch (e: Exception) { null }
 
     /** 채팅 도우미를 껐을 때 떠 있는 것 모두 닫기 */
-    fun stopAll() { popup?.close(); hideAll() }
+    fun stopAll() { popup?.close(); hideAll(); bubble?.hide() }
 
     /** 채팅 앱 위에 번역 팝업 (앱을 바꾸지 않음) */
     fun showPopup(text: String) {
         if (chatInput == null) chatInput = findChatInput()
         val p = popup ?: ChatPopup(this, wm ?: return, scope) { t -> insertNow(t) }.also { popup = it }
+        p.onClosed = { updateBubble() }
         hideButton()
+        bubble?.hide()
         p.show(text)
     }
 
@@ -133,6 +135,40 @@ class ReplyButtonService : AccessibilityService() {
         AppSettings.init(this)
         TranslationMemory.init(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDrop = { t -> startPopupFrom(t) })
+        updateBubble(rootInActiveWindow?.packageName?.toString())
+    }
+
+    // ---- 💬 떠 있는 버튼 ----
+    private var bubble: FloatBubble? = null
+    private var currentPkg: String? = null
+
+    /** 지금 앱에 맞게 💬 보이기/숨기기 */
+    fun updateBubble(pkg: String? = currentPkg) {
+        val b = bubble ?: return
+        val show = AppSettings.chatHelperOn && popup?.isShowing != true && pkg != null && pkg != packageName &&
+            pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
+                0 -> false
+                1 -> pkg in AppSettings.chatApps()
+                else -> true
+            }
+        if (show) b.show() else b.hide()
+    }
+
+    private fun startPopupFrom(text: String) {
+        chatPackage = currentPkg
+        chatPackage?.let { AppSettings.addChatApp(it) }
+        chatInput = findChatInput()
+        showPopup(text)
+    }
+
+    /** 💬 누르기: 화면의 최근 메시지 중에서 고르기 */
+    private fun bubbleTap() {
+        val msgs = bubble?.recentMessages().orEmpty()
+        val p = popup ?: ChatPopup(this, wm ?: return, scope) { t -> insertNow(t) }.also { popup = it }
+        p.onClosed = { updateBubble() }
+        bubble?.hide()
+        p.showPicker(msgs, readClip()) { picked -> startPopupFrom(picked) }
     }
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -150,7 +186,12 @@ class ReplyButtonService : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         if (e == null) return
         // 채팅 도우미를 꺼 두면 아무것도 하지 않음
-        if (!AppSettings.chatHelperOn) { hideAll(); return }
+        if (!AppSettings.chatHelperOn) { hideAll(); bubble?.hide(); return }
+        // 앱이 바뀌면 💬 보이기/숨기기
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val p = e.packageName?.toString()
+            if (p != null && p != "com.android.systemui") { currentPkg = p; updateBubble(p) }
+        }
         if (popup?.isShowing == true) return   // 팝업이 떠 있는 동안은 무시
         if (e.packageName?.toString() == packageName) { hideAll(); return }   // Morago 자신에서는 안 띄움
         // 채팅에서 메시지를 길게 누르면 그 글을 기억, '복사'를 누르면 번역 창을 띄움
@@ -312,6 +353,7 @@ class ReplyButtonService : AccessibilityService() {
     override fun onDestroy() {
         instance = null
         popup?.close()
+        bubble?.remove()
         hideAll()
         button?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         button = null

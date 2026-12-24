@@ -1,0 +1,160 @@
+package com.inkas001.morago.core
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
+import kotlin.math.abs
+
+/**
+ * 화면 가장자리의 💬 떠 있는 버튼.
+ * - 누르기: 지금 채팅 화면의 최근 메시지 목록 → 골라서 번역
+ * - 끌어서 메시지 위에 놓기: 그 메시지를 바로 번역 (끄는 동안 어떤 메시지인지 테두리 표시)
+ */
+class FloatBubble(
+    private val svc: AccessibilityService,
+    private val wm: WindowManager,
+    private val onTap: () -> Unit,
+    private val onDrop: (String) -> Unit,
+) {
+    private var view: TextView? = null
+    private var lp: WindowManager.LayoutParams? = null
+    private var highlight: View? = null
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), svc.resources.displayMetrics).toInt()
+    private val prefs get() = svc.getSharedPreferences("bubble", 0)
+
+    fun show() {
+        if (view != null) { view?.visibility = View.VISIBLE; return }
+        val size = dp(46)
+        val dm = svc.resources.displayMetrics
+        val p = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = prefs.getInt("x", dm.widthPixels - size - dp(6))
+            y = prefs.getInt("y", (dm.heightPixels * 0.55f).toInt())
+        }
+        val v = TextView(svc).apply {
+            text = "💬"; gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#E68E44EC")) }
+            elevation = dp(6).toFloat()
+            alpha = 0.85f
+        }
+        val slop = ViewConfiguration.get(svc).scaledTouchSlop
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragging = false
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; dragging = false; true }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX; val dy = e.rawY - downY
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) { dragging = true; v.alpha = 1f }
+                    if (dragging) {
+                        p.x = (startX + dx).toInt(); p.y = (startY + dy).toInt()
+                        try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
+                        // 버튼 가운데 아래쪽의 메시지에 테두리
+                        markAt(e.rawX.toInt(), e.rawY.toInt())
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.alpha = 0.85f
+                    if (dragging) {
+                        val found = nodeAt(e.rawX.toInt(), e.rawY.toInt())
+                        clearMark()
+                        snapToEdge()
+                        val text = found?.let { textOf(it) }
+                        if (!text.isNullOrBlank()) onDrop(text)
+                    } else onTap()
+                    true
+                }
+                else -> false
+            }
+        }
+        try { wm.addView(v, p); view = v; lp = p } catch (_: Exception) {}
+    }
+
+    fun hide() { view?.visibility = View.GONE; clearMark() }
+
+    fun remove() { clearMark(); view?.let { try { wm.removeView(it) } catch (_: Exception) {} }; view = null }
+
+    /** 놓으면 가까운 가장자리에 붙고 위치 기억 */
+    private fun snapToEdge() {
+        val v = view ?: return; val p = lp ?: return
+        val w = svc.resources.displayMetrics.widthPixels
+        p.x = if (p.x + v.width / 2 < w / 2) dp(6) else w - v.width - dp(6)
+        p.y = p.y.coerceIn(dp(40), svc.resources.displayMetrics.heightPixels - v.height - dp(60))
+        try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
+        prefs.edit().putInt("x", p.x).putInt("y", p.y).apply()
+    }
+
+    private fun textOf(n: AccessibilityNodeInfo): String? =
+        (n.text?.toString() ?: n.contentDescription?.toString())?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** 그 위치에 있는 글자가 있는 가장 작은 칸 (입력칸 제외, 우리 창 제외) */
+    fun nodeAt(x: Int, y: Int): AccessibilityNodeInfo? {
+        val roots = try { svc.windows.mapNotNull { it.root } } catch (e: Exception) { emptyList() }
+        var best: AccessibilityNodeInfo? = null; var bestArea = Long.MAX_VALUE
+        val r = Rect()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 50) return
+            n.getBoundsInScreen(r)
+            if (!r.contains(x, y)) return
+            if (!n.isEditable && textOf(n) != null) {
+                val area = r.width().toLong() * r.height()
+                if (area in 1 until bestArea) { bestArea = area; best = n }
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        roots.filter { it.packageName?.toString() != svc.packageName }.forEach { walk(it, 0) }
+        return best
+    }
+
+    private var markedNode: Rect? = null
+    private fun markAt(x: Int, y: Int) {
+        val n = nodeAt(x, y)
+        if (n == null) { clearMark(); return }
+        val r = Rect(); n.getBoundsInScreen(r)
+        if (r == markedNode) return
+        markedNode = r
+        val hp = WindowManager.LayoutParams(r.width() + dp(8), r.height() + dp(8), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; this.x = r.left - dp(4); this.y = r.top - dp(4) }
+        val h = highlight ?: View(svc).apply {
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setStroke(dp(3), Color.parseColor("#8E44EC")); setColor(Color.parseColor("#228E44EC")) }
+        }
+        try { if (highlight == null) { wm.addView(h, hp); highlight = h } else wm.updateViewLayout(h, hp) } catch (_: Exception) {}
+    }
+
+    private fun clearMark() { highlight?.let { try { wm.removeView(it) } catch (_: Exception) {} }; highlight = null; markedNode = null }
+
+    /** 지금 화면의 최근 메시지들 (아래쪽이 최근). 위쪽 제목줄·입력칸·짧은 버튼 글자는 뺌 */
+    fun recentMessages(max: Int = 6): List<String> {
+        val dm = svc.resources.displayMetrics
+        val roots = try { svc.windows.mapNotNull { it.root } } catch (e: Exception) { emptyList() }
+        val found = mutableListOf<Pair<Int, String>>()
+        val r = Rect()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 50) return
+            val t = n.text?.toString()?.trim()
+            if (!n.isEditable && !t.isNullOrEmpty() && t.length >= 2 && n.childCount == 0) {
+                n.getBoundsInScreen(r)
+                val isButton = n.isClickable && t.length <= 6 && !t.contains(' ')
+                if (r.top > dm.heightPixels * 0.1 && !isButton && !Regex("^(오전|오후)?\\s?\\d{1,2}:\\d{2}$|^\\d+$").matches(t))
+                    found.add(r.top to t)
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        roots.filter { it.packageName?.toString() != svc.packageName }.forEach { walk(it, 0) }
+        return found.sortedBy { it.first }.map { it.second }.distinct().takeLast(max)
+    }
+}

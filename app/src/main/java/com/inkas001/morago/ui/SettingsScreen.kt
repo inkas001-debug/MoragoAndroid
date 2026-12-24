@@ -468,6 +468,13 @@ private fun OtherAppsSection() {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(top = 6.dp)) { Text(if (on.value) "접근성 설정 열기" else "접근성 열기 (켜기)") }
         Divider()
+        val bmodes = listOf("안 보이기", "채팅 앱에서만", "모든 앱")
+        PickerRow("💬 떠 있는 버튼", bmodes[AppSettings.bubbleMode.coerceIn(0, 2)], bmodes) { i ->
+            AppSettings.updateBubbleMode(i); com.inkas001.morago.core.ReplyButtonService.instance?.updateBubble()
+        }
+        Text("💬를 누르면 화면의 최근 메시지 중에서 골라 번역하고, 끌어서 메시지 위에 놓으면 그 메시지를 바로 번역합니다.",
+            fontSize = 12.sp, color = MColors.secondaryText)
+        Divider()
         val modes = listOf("안 보이기", "번역 팝업을 쓴 채팅 앱에서만 (추천)", "모든 앱")
         PickerRow("🌐 버튼 보이는 곳", modes[AppSettings.replyButtonMode.coerceIn(0, 2)], modes) { i -> AppSettings.updateReplyButtonMode(i) }
         if (AppSettings.replyButtonMode == 1) TextButton(onClick = {

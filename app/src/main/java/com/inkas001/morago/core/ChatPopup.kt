@@ -26,6 +26,8 @@ class ChatPopup(
     private val scope: CoroutineScope,
     private val onInsert: (String) -> Unit,
 ) {
+    /** 팝업이 닫힐 때 (💬 다시 보이기) */
+    var onClosed: (() -> Unit)? = null
     private var root: View? = null
     private var job: Job? = null
     private val purple = Color.parseColor("#8E44EC")
@@ -40,11 +42,57 @@ class ChatPopup(
             (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
             try { wm.removeView(v) } catch (_: Exception) {}
         }
+        val was = root != null
         root = null
+        if (was) onClosed?.invoke()
+    }
+
+    /** 💬 누르기: 화면의 최근 메시지 목록에서 고르기 (복사한 글도 맨 위에) */
+    fun showPicker(messages: List<String>, clip: String?, onPick: (String) -> Unit) {
+        close()
+        val dim = FrameLayout(ctx).apply { setBackgroundColor(Color.parseColor("#88000000")); setOnClickListener { close() } }
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 20)
+            setPadding(dp(18), dp(16), dp(18), dp(12)); isClickable = true
+        }
+        val scroll = ScrollView(ctx).apply { addView(card) }
+        dim.addView(scroll, FrameLayout.LayoutParams(minOf(ctx.resources.displayMetrics.widthPixels - dp(32), dp(560)),
+            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        card.addView(TextView(ctx).apply {
+            text = "번역할 메시지를 고르세요"; setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); setPadding(0, 0, 0, dp(6))
+        })
+        fun item(t: String, label: String?) = TextView(ctx).apply {
+            text = if (label != null) "$label\n$t" else t
+            setTextColor(Color.parseColor("#1C1C1E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            maxLines = 4; ellipsize = TextUtils.TruncateAt.END
+            background = rounded(Color.parseColor("#F5F3FF"), 12); setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener { close(); onPick(t) }
+        }
+        val lpItem = { LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) } }
+        if (!clip.isNullOrBlank() && clip !in messages) card.addView(item(clip, "📋 복사한 글"), lpItem())
+        if (messages.isEmpty()) card.addView(TextView(ctx).apply {
+            text = "화면에서 메시지를 찾지 못했습니다. 💬를 끌어서 메시지 위에 놓아 보세요."
+            setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); setPadding(0, dp(8), 0, dp(8))
+        })
+        messages.forEach { card.addView(item(it, null), lpItem()) }
+        // 직접 한국어로 쓰기
+        card.addView(TextView(ctx).apply {
+            text = "✏️ ${ChatAssist.mine().name}로 답장만 쓰기"; setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(4), dp(14), dp(4), dp(6))
+            setOnClickListener { close(); onPick("") }
+        })
+        card.addView(TextView(ctx).apply {
+            text = "닫기"; gravity = Gravity.END; setTextColor(Color.parseColor("#8E8E93")); setPadding(dp(8), dp(10), dp(8), dp(4))
+            setOnClickListener { close() }
+        })
+        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
+        try { wm.addView(dim, lp); root = dim } catch (_: Exception) {}
     }
 
     fun show(text: String) {
         close()
+        val replyOnly = text.isBlank()
         var from = ChatAssist.replyTarget()     // 왼쪽 = 상대 언어
         val to = ChatAssist.mine()              // 오른쪽 = 한국어
 
@@ -122,6 +170,7 @@ class ChatPopup(
         fun load() {
             fromBtn.text = "${from.name} ▾"
             sendBtn.text = "${from.name}로 넣기"
+            if (replyOnly) { trans.text = "${to.name}로 쓰면 ${from.name}로 번역해서 채팅 입력칸에 넣어요"; trans.textSize = 14f; return }
             trans.text = "번역 중…"; repLabel.text = ""; list.removeAllViews(); translated = null
             job?.cancel()
             job = scope.launch {
