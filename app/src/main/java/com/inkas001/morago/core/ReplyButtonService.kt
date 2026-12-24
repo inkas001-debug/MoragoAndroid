@@ -197,7 +197,7 @@ class ReplyButtonService : AccessibilityService() {
             b.visible -> "💬 표시 중 (앱: ${currentPkg ?: "?"})"
             !AppSettings.chatHelperOn -> "💬 숨김: 채팅 도우미 꺼짐"
             AppSettings.bubbleMode == 0 -> "💬 숨김: '안 보이기'로 설정됨"
-            InternalAudio.moragoOnScreen -> "💬 숨김: Morago 화면에서는 숨김 (다른 앱으로 가면 보임)"
+            moragoActive() -> "💬 숨김: Morago 화면에서는 숨김 (다른 앱으로 가면 보임)"
             else -> "💬 숨김 (앱: ${currentPkg ?: "?"})"
         }
     }
@@ -216,7 +216,7 @@ class ReplyButtonService : AccessibilityService() {
     /** 지금 앱에 맞게 💬 보이기/숨기기 */
     fun updateBubble(pkg: String? = currentPkg) {
         val b = bubble ?: return
-        val inMorago = InternalAudio.moragoOnScreen
+        val inMorago = moragoActive()
         val show = forced || (AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago && !liveNow() &&
             pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
                 0 -> false
@@ -227,6 +227,16 @@ class ReplyButtonService : AccessibilityService() {
     }
 
     private fun closePopupIfAny() { try { if (popup?.isShowing == true) popup?.close() } catch (_: Exception) {} }
+
+    /** Morago가 지금 '쓰고 있는' 창인지. 분할화면에서 Morago가 반쪽에 보이기만 할 때는 아님 */
+    private fun moragoActive(): Boolean {
+        if (!InternalAudio.moragoOnScreen) return false
+        val active = try {
+            windows.firstOrNull { it.isFocused && it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                ?.root?.packageName?.toString() ?: rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) { null }
+        return active == null || active == packageName
+    }
 
     /** 실시간 통역 중이면 💬·🌐 모두 숨김 */
     private fun liveNow() = InternalAudio.running || com.inkas001.morago.ui.InterpreterModel.isRunning
@@ -285,10 +295,15 @@ class ReplyButtonService : AccessibilityService() {
             val p = e.packageName?.toString()
             if (p != null && p != "com.android.systemui" && p != packageName) { currentPkg = p; forced = false; updateBubble(p) }
         }
+        // 분할화면에서 다른 쪽 창을 누르면: 지금 쓰는 앱 다시 확인
+        if (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            if (!moragoActive()) hideJob?.cancel()
+            refreshBubble(); return
+        }
         if (popup?.isShowing == true) return   // 팝업이 떠 있는 동안은 무시
         // 🌐·💬 자신이 그려질 때도 Morago 이름으로 알림이 옴 → 숨기면 깜빡임. 무시만 함
         if (e.packageName?.toString() == packageName) return
-        if (InternalAudio.moragoOnScreen || liveNow()) { hideAll(); return }
+        if (moragoActive() || liveNow()) { hideAll(); return }
         // 채팅에서 메시지를 길게 누르면 그 글을 기억, '복사'를 누르면 번역 창을 띄움
         when (e.eventType) {
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
