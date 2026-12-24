@@ -408,7 +408,8 @@ private fun OtherAppsSection() {
         ToggleRow("채팅 도우미", "끄면 복사해도 팝업이 안 뜨고 🌐 버튼도 안 보입니다. 접근성 설정은 그대로라, 다시 켜면 바로 동작합니다.",
             AppSettings.chatHelperOn) {
             AppSettings.updateChatHelperOn(it)
-            if (!it) com.inkas001.morago.core.ReplyButtonService.instance?.stopAll()
+            val svc = com.inkas001.morago.core.ReplyButtonService.instance
+            if (!it) svc?.stopAll() else svc?.refreshBubble()
         }
         OutlinedButton(onClick = {
             if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -450,13 +451,14 @@ private fun OtherAppsSection() {
             lifecycle.lifecycle.addObserver(obs)
             onDispose { lifecycle.lifecycle.removeObserver(obs) }
         }
-        Text("답장 번역 버튼 " + if (on.value) "· 켜짐 ✓" else "· 꺼짐", fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp))
+        Text("접근성 'Morago 채팅 도우미' " + if (on.value) "· 켜짐 ✓" else "· 꺼짐 — 켜야 💬·팝업이 동작합니다",
+            fontSize = 15.sp, color = if (on.value) Color(0xFF1C1C1E) else Color(0xFFFF3B30), modifier = Modifier.padding(top = 8.dp))
         Text("채팅 입력칸에 한국어로 답장을 쓰면 옆에 🌐 버튼이 뜹니다. 누르면 채팅 말투로 번역해서 바꿔 넣고, 길게 누르면 2~3가지 표현 중에 고릅니다. " +
-            "답장 언어는 동시통역 화면의 왼쪽 언어입니다. 켜려면 접근성에서 'Morago 답장 번역 버튼'을 켜 주세요.",
+            "답장 언어는 동시통역 화면의 왼쪽 언어입니다. 켜려면 접근성에서 'Morago 채팅 도우미'를 켜 주세요.",
             fontSize = 12.sp, color = MColors.secondaryText)
         if (!on.value && android.os.Build.VERSION.SDK_INT >= 33) {
             // 안드로이드 13+ 직접 설치한 앱: 먼저 앱 정보에서 '제한된 설정 허용'
-            Text("① 아래 [접근성 열기]에서 한 번 켜려고 눌러 보세요 (잠금 창이 뜨면 확인)\n② [앱 정보 열기] → 오른쪽 위 ⋮ → '제한된 설정 허용'\n③ 다시 [접근성 열기] → Morago 답장 번역 버튼 켜기 (바로가기는 끄기)",
+            Text("① 아래 [접근성 열기]에서 한 번 켜려고 눌러 보세요 (잠금 창이 뜨면 확인)\n② [앱 정보 열기] → 오른쪽 위 ⋮ → '제한된 설정 허용'\n③ 다시 [접근성 열기] → Morago 채팅 도우미 켜기 (바로가기는 끄기)",
                 fontSize = 12.sp, color = Color(0xFF3A3A3C), modifier = Modifier.padding(top = 6.dp))
             OutlinedButton(onClick = {
                 ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,

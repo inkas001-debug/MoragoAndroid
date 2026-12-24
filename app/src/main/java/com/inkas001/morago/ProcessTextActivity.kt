@@ -224,7 +224,7 @@ class ProcessTextActivity : ComponentActivity() {
         val svc = ReplyButtonService.instance
         finish()
         if (svc != null) svc.insertLater(t)
-        else Toast.makeText(this, "복사했습니다 · 입력칸을 길게 눌러 붙여넣기 하세요\n(설정에서 '답장 번역 버튼'을 켜면 바로 들어갑니다)", Toast.LENGTH_LONG).show()
+        else Toast.makeText(this, "복사했습니다 · 입력칸을 길게 눌러 붙여넣기 하세요\n(접근성에서 'Morago 채팅 도우미'를 켜면 바로 들어갑니다)", Toast.LENGTH_LONG).show()
     }
 
     /** 언어 고르기 (누르면 목록) */

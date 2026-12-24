@@ -136,20 +136,27 @@ class ReplyButtonService : AccessibilityService() {
         TranslationMemory.init(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDrop = { t -> startPopupFrom(t) })
-        updateBubble(rootInActiveWindow?.packageName?.toString())
+        scope.launch { delay(600); refreshBubble() }
     }
 
     // ---- 💬 떠 있는 버튼 ----
     private var bubble: FloatBubble? = null
     private var currentPkg: String? = null
 
+    /** 지금 화면의 앱을 다시 보고 💬 보이기/숨기기 (설정을 바꿨을 때 등) */
+    fun refreshBubble() {
+        val p = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
+        if (p != null && p != "com.android.systemui") currentPkg = p
+        updateBubble(currentPkg)
+    }
+
     /** 지금 앱에 맞게 💬 보이기/숨기기 */
     fun updateBubble(pkg: String? = currentPkg) {
         val b = bubble ?: return
-        val show = AppSettings.chatHelperOn && popup?.isShowing != true && pkg != null && pkg != packageName &&
+        val show = AppSettings.chatHelperOn && popup?.isShowing != true && pkg != packageName &&
             pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
                 0 -> false
-                1 -> pkg in AppSettings.chatApps()
+                1 -> pkg != null && pkg in AppSettings.chatApps()
                 else -> true
             }
         if (show) b.show() else b.hide()
