@@ -290,25 +290,47 @@ class ReplyButtonService : AccessibilityService() {
             }
         }
         if (busy) return
-        // 🌐 버튼은 설정한 곳에서만: 기본은 번역 팝업을 써 본 채팅 앱에서만
+        // 키보드·상단바 등 다른 창에서 오는 알림은 무시 (이것 때문에 🌐가 깜빡였음)
         val pkg = e.packageName?.toString().orEmpty()
+        if (pkg.isEmpty() || pkg == "com.android.systemui" || isKeyboard(pkg)) return
+        if (e.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && e.eventType != AccessibilityEvent.TYPE_VIEW_FOCUSED &&
+            e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        // 🌐 버튼은 설정한 곳에서만: 기본은 번역 팝업을 써 본 채팅 앱에서만
         when (AppSettings.replyButtonMode) {
-            0 -> { hideButton(); return }
-            1 -> if (pkg !in AppSettings.chatApps()) { hideButton(); return }
+            0 -> { hideButtonSoon(0); return }
+            1 -> if (pkg !in AppSettings.chatApps()) { hideButtonSoon(0); return }
         }
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (node == null || !node.isEditable || node.isPassword) { hideButton(); return }
+        if (node == null || !node.isEditable || node.isPassword) { hideButtonSoon(); return }
         val text = node.text?.toString().orEmpty()
         // 입력칸이 비어 있을 때 보이는 안내 문구(힌트)는 제외
         val hint = node.hintText?.toString()
-        if (text == hint || !looksMine(text)) { hideButton(); return }
+        if (text == hint || !looksMine(text)) { hideButtonSoon(); return }
         target = node
+        hideJob?.cancel(); hideJob = null
         showButton(node)
     }
 
+    private var hideJob: kotlinx.coroutines.Job? = null
+    /** 바로 숨기지 않고 잠깐 기다렸다가 숨김 → 깜빡임 방지 */
+    private fun hideButtonSoon(ms: Long = 500) {
+        if (button?.visibility != View.VISIBLE) return
+        if (ms == 0L) { hideButton(); return }
+        if (hideJob?.isActive == true) return
+        hideJob = scope.launch { delay(ms); hideButton() }
+    }
+
+    private val keyboards by lazy {
+        try {
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                .inputMethodList.map { it.packageName }.toSet()
+        } catch (_: Exception) { emptySet() }
+    }
+    private fun isKeyboard(pkg: String) = pkg in keyboards || pkg.contains("inputmethod") || pkg.contains("honeyboard")
+
     private fun showButton(node: AccessibilityNodeInfo) {
         val r = Rect(); node.getBoundsInScreen(r)
-        val size = dp(40)
+        val size = dp(44)
         val lp = (button?.layoutParams as? WindowManager.LayoutParams) ?: WindowManager.LayoutParams(
             size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -317,7 +339,8 @@ class ReplyButtonService : AccessibilityService() {
         lp.y = if (r.top - size - dp(6) > dp(24)) r.top - size - dp(6) else r.bottom + dp(6)
         val b = button ?: TextView(this).apply {
             text = "🌐"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setLineSpacing(0f, 0.85f)
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#8E44EC")) }
@@ -327,9 +350,13 @@ class ReplyButtonService : AccessibilityService() {
             button = this
             try { wm?.addView(this, lp) } catch (_: Exception) { button = null }
         }
+        if (!busy) b.text = label()
         if (b.parent != null) try { wm?.updateViewLayout(b, lp) } catch (_: Exception) {}
         b.visibility = View.VISIBLE
     }
+
+    /** 버튼에 '어느 언어로 바꾸는지' 표시: 🌐 + EN */
+    private fun label(): String = "🌐\n" + ChatAssist.replyTarget().id.uppercase().take(2)
 
     private fun hideButton() { if (!busy) button?.visibility = View.GONE }
     private fun hideAll() { hideButton(); closePanel() }
@@ -352,7 +379,7 @@ class ReplyButtonService : AccessibilityService() {
         busy = true; button?.text = "⋯"
         scope.launch {
             val out = try { ChatAssist.translateReply(original) } catch (e: Exception) { null }
-            busy = false; button?.text = "🌐"
+            busy = false; button?.text = label()
             if (out.isNullOrBlank()) { toast("번역하지 못했습니다 (인터넷·언어팩 확인)"); return@launch }
             if (!putText(out)) toast("이 입력칸에는 넣을 수 없어 복사했습니다. 붙여넣기 하세요").also { copy(out) }
             else hideButton()
@@ -366,7 +393,7 @@ class ReplyButtonService : AccessibilityService() {
         busy = true; button?.text = "⋯"
         scope.launch {
             val opts = try { ChatAssist.replyOptions(original) } catch (e: Exception) { emptyList() }
-            busy = false; button?.text = "🌐"
+            busy = false; button?.text = label()
             if (opts.isEmpty()) { toast("표현을 만들지 못했습니다"); return@launch }
             val box = LinearLayout(this@ReplyButtonService).apply {
                 orientation = LinearLayout.VERTICAL
@@ -375,8 +402,18 @@ class ReplyButtonService : AccessibilityService() {
                 elevation = dp(8).toFloat()
             }
             box.addView(TextView(this@ReplyButtonService).apply {
-                text = "골라서 넣기 · ${ChatAssist.replyTarget().name}"
+                text = "골라서 넣기 · ${ChatAssist.replyTarget().name} ▾ (눌러서 언어 바꾸기)"
                 setTextColor(Color.parseColor("#8E44EC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding(0, dp(4), 0, dp(4))
+                setOnClickListener { v ->
+                    val pm = android.widget.PopupMenu(this@ReplyButtonService, v)
+                    val langs = Lang.all.filter { it.id != ChatAssist.mine().id }
+                    langs.forEachIndexed { i, l -> pm.menu.add(0, i, i, l.name) }
+                    pm.setOnMenuItemClickListener { item ->
+                        ChatAssist.setReplyTarget(langs[item.itemId]); button?.text = label(); showOptions(); true
+                    }
+                    pm.show()
+                }
             })
             opts.forEach { o ->
                 box.addView(TextView(this@ReplyButtonService).apply {
