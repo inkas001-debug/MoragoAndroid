@@ -321,14 +321,14 @@ class ReplyButtonService : AccessibilityService() {
         if (pkg.isEmpty() || pkg == "com.android.systemui" || isKeyboard(pkg)) return
         if (e.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && e.eventType != AccessibilityEvent.TYPE_VIEW_FOCUSED &&
             e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (node == null || !node.isEditable || node.isPassword) { setTyping(false); hideButtonSoon(); return }
+        setTyping(true)   // 💬는 입력칸이 열리면 어느 앱이든 나타남
         // 🌐 버튼은 설정한 곳에서만: 기본은 번역 팝업을 써 본 채팅 앱에서만
         when (AppSettings.replyButtonMode) {
             0 -> { hideButtonSoon(0); return }
             1 -> if (pkg !in AppSettings.chatApps()) { hideButtonSoon(0); return }
         }
-        val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (node == null || !node.isEditable || node.isPassword) { setTyping(false); hideButtonSoon(); return }
-        setTyping(true)
         val text = node.text?.toString().orEmpty()
         // 입력칸이 비어 있을 때 보이는 안내 문구(힌트)는 제외
         val hint = node.hintText?.toString()
