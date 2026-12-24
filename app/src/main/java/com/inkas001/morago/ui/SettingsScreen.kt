@@ -454,10 +454,19 @@ private fun OtherAppsSection() {
         Text("채팅 입력칸에 한국어로 답장을 쓰면 옆에 🌐 버튼이 뜹니다. 누르면 채팅 말투로 번역해서 바꿔 넣고, 길게 누르면 2~3가지 표현 중에 고릅니다. " +
             "답장 언어는 동시통역 화면의 왼쪽 언어입니다. 켜려면 접근성에서 'Morago 답장 번역 버튼'을 켜 주세요.",
             fontSize = 12.sp, color = MColors.secondaryText)
+        if (!on.value && android.os.Build.VERSION.SDK_INT >= 33) {
+            // 안드로이드 13+ 직접 설치한 앱: 먼저 앱 정보에서 '제한된 설정 허용'
+            Text("① 아래 [접근성 열기]에서 한 번 켜려고 눌러 보세요 (잠금 창이 뜨면 확인)\n② [앱 정보 열기] → 오른쪽 위 ⋮ → '제한된 설정 허용'\n③ 다시 [접근성 열기] → Morago 답장 번역 버튼 켜기 (바로가기는 끄기)",
+                fontSize = 12.sp, color = Color(0xFF3A3A3C), modifier = Modifier.padding(top = 6.dp))
+            OutlinedButton(onClick = {
+                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }, modifier = Modifier.padding(top = 6.dp)) { Text("앱 정보 열기 (제한된 설정 허용)") }
+        }
         OutlinedButton(onClick = {
             ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-        }, modifier = Modifier.padding(top = 6.dp)) { Text(if (on.value) "접근성 설정 열기" else "켜기 (접근성 설정 열기)") }
+        }, modifier = Modifier.padding(top = 6.dp)) { Text(if (on.value) "접근성 설정 열기" else "접근성 열기 (켜기)") }
         Divider()
         val modes = listOf("안 보이기", "번역 팝업을 쓴 채팅 앱에서만 (추천)", "모든 앱")
         PickerRow("🌐 버튼 보이는 곳", modes[AppSettings.replyButtonMode.coerceIn(0, 2)], modes) { i -> AppSettings.updateReplyButtonMode(i) }

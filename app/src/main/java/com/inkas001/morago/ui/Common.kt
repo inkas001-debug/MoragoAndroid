@@ -172,7 +172,16 @@ fun rememberWithMic(onDenied: () -> Unit = {}): ((() -> Unit) -> Unit) {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) pending?.invoke() else onDenied()
+        if (ok) pending?.invoke() else {
+            onDenied()
+            // 두 번 거부하면 안드로이드가 다시 묻지 않음 → 앱 권한 화면을 바로 열어 줌
+            val act = context as? android.app.Activity
+            if (act != null && !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.RECORD_AUDIO)) {
+                android.widget.Toast.makeText(context, "권한 → 마이크 → '앱 사용 중에만 허용'을 눌러 주세요", android.widget.Toast.LENGTH_LONG).show()
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:${context.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
         pending = null
     }
     return { action ->
