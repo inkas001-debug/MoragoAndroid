@@ -263,6 +263,19 @@ class ReplyButtonService : AccessibilityService() {
         showPopup(text)
     }
 
+    /** 빠른 설정의 '채팅 도우미' 타일을 눌렀을 때: 내림 창을 닫고 지금 채팅 화면에서 도우미 창 열기 */
+    fun openFromTile() {
+        if (android.os.Build.VERSION.SDK_INT >= 31) performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        else performGlobalAction(GLOBAL_ACTION_BACK)
+        scope.launch {
+            delay(450)   // 내림 창이 닫히고 채팅 화면이 앞에 올 때까지
+            val p = try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
+            if (p != null && p != "com.android.systemui" && p != packageName) currentPkg = p
+            if (!AppSettings.chatHelperOn) AppSettings.updateChatHelperOn(true)
+            bubbleTap()
+        }
+    }
+
     /** 💬 누르기: 화면의 최근 메시지 중에서 고르기 */
     private fun bubbleTap() {
         val msgs = bubble?.recentMessages().orEmpty()

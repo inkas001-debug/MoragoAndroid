@@ -417,7 +417,9 @@ private fun OtherAppsSection() {
                     android.content.ComponentName(ctx, com.inkas001.morago.HelperTile::class.java), "채팅 도우미",
                     android.graphics.drawable.Icon.createWithResource(ctx, android.R.drawable.ic_menu_send), ctx.mainExecutor) { }
             } else Toast.makeText(ctx, "화면 위를 두 번 내려 ⋮ → 버튼 편집에서 '채팅 도우미'를 끌어다 놓으세요", Toast.LENGTH_LONG).show()
-        }, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) { Text("빠른 설정에 '채팅 도우미' 켜기/끄기 추가") }
+        }, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) { Text("빠른 설정에 '채팅 도우미' 버튼 추가") }
+        Text("채팅 앱에서 화면 위를 내려 '채팅 도우미'를 누르면, 그 채팅 화면 위에 번역 창이 뜹니다 (최근 메시지·복사한 글 중에서 골라 번역, 답장 넣기).",
+            fontSize = 12.sp, color = MColors.secondaryText)
         Divider()
         Text("채팅 앱에서 글을 '복사' → 화면 위를 내려 'Morago 번역' 타일을 누르면 번역·답변 추천을 봅니다. " +
             "복사한 뒤 Morago를 열어도 번역할지 물어봅니다.", fontSize = 12.sp, color = MColors.secondaryText)
@@ -487,7 +489,7 @@ private fun OtherAppsSection() {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(top = 6.dp)) { Text(if (on.value) "접근성 설정 열기" else "접근성 열기 (켜기)") }
         Divider()
-        val bmodes = listOf("안 보이기", "답장 입력할 때만", "항상")
+        val bmodes = listOf("안 보이기 (빠른 설정 버튼만 사용)", "답장 입력할 때만", "항상")
         PickerRow("💬 떠 있는 버튼", bmodes[AppSettings.bubbleMode.coerceIn(0, 2)], bmodes) { i ->
             AppSettings.updateBubbleMode(i); com.inkas001.morago.core.ReplyButtonService.instance?.updateBubble()
         }
