@@ -173,8 +173,15 @@ class ReplyButtonService : AccessibilityService() {
         TranslationMemory.init(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDrop = { t -> startPopupFrom(t) },
-            onDismiss = { dismissed = true; toast("💬 닫음 · 입력칸을 다시 열면 나타납니다") })
+            onDismiss = { dismissed = true; manualOn = false; toast("💬 닫음") })
         scope.launch { delay(600); refreshBubble() }
+        // 안드로이드 접근성 버튼(네모 버튼)을 누르면 💬 보이기/닫기
+        try {
+            accessibilityButtonController.registerAccessibilityButtonCallback(
+                object : android.accessibilityservice.AccessibilityButtonController.AccessibilityButtonCallback() {
+                    override fun onClicked(controller: android.accessibilityservice.AccessibilityButtonController) { toggleByButton() }
+                })
+        } catch (_: Throwable) {}
         // 실시간 통역을 켜고 끌 때 💬·🌐 숨기기/다시 보이기
         scope.launch {
             androidx.compose.runtime.snapshotFlow { liveNow() }.collect { live ->
@@ -218,7 +225,8 @@ class ReplyButtonService : AccessibilityService() {
     fun updateBubble(pkg: String? = currentPkg) {
         val b = bubble ?: return
         val inMorago = moragoActive()
-        val show = forced || (!dismissed && AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago && !liveNow() &&
+        val show = forced || (manualOn && AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago) ||
+            (!dismissed && AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago && !liveNow() &&
             pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
                 0 -> false
                 1 -> typing          // 답장을 입력할 때만 (입력칸이 열려 있을 때)
@@ -274,6 +282,16 @@ class ReplyButtonService : AccessibilityService() {
             if (!AppSettings.chatHelperOn) AppSettings.updateChatHelperOn(true)
             bubbleTap()
         }
+    }
+
+    /** 접근성 버튼으로 켠 💬 (다시 누르거나 ✕로 끌면 닫힘) */
+    private var manualOn = false
+    private fun toggleByButton() {
+        if (!AppSettings.chatHelperOn) AppSettings.updateChatHelperOn(true)
+        if (popup?.isShowing == true) { popup?.close(); manualOn = false; updateBubble(); return }
+        manualOn = !manualOn
+        if (manualOn) { dismissed = false; refreshBubble() } else updateBubble()
+        toast(if (manualOn) "💬 채팅 도우미 열림" else "💬 채팅 도우미 닫힘")
     }
 
     /** 💬 누르기: 화면의 최근 메시지 중에서 고르기 */
