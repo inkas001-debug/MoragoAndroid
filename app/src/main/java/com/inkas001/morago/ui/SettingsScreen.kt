@@ -405,7 +405,7 @@ private fun OtherAppsSection() {
     val ctx = LocalContext.current
     Section("다른 앱에서 번역") {
         // 채팅 도우미 전체 켜기/끄기 (접근성은 켜 둔 채로)
-        ToggleRow("채팅 도우미", "끄면 복사해도 팝업이 안 뜨고 🌐 버튼도 안 보입니다. 접근성 설정은 그대로라, 다시 켜면 바로 동작합니다.",
+        ToggleRow("채팅 도우미", "끄면 복사해도 팝업이 안 뜨고 💬도 안 보입니다. 접근성 설정은 그대로라, 다시 켜면 바로 동작합니다.",
             AppSettings.chatHelperOn) {
             AppSettings.updateChatHelperOn(it)
             val svc = com.inkas001.morago.core.ReplyButtonService.instance
@@ -438,7 +438,7 @@ private fun OtherAppsSection() {
             } else Toast.makeText(ctx, "화면 위를 두 번 내려 ⋮(또는 연필) → 버튼 편집에서 'Morago 번역'을 끌어다 놓으세요", Toast.LENGTH_LONG).show()
         }, modifier = Modifier.padding(top = 8.dp)) { Text("빠른 설정에 'Morago 번역' 추가") }
         Divider()
-        // 떠 있는 🌐 번역 버튼 (접근성)
+        // 채팅 도우미 (접근성)
         val on = remember { mutableStateOf(false) }
         val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
         DisposableEffect(lifecycle) {
@@ -470,7 +470,7 @@ private fun OtherAppsSection() {
         } else Text("🔋 배터리 최적화 제외됨 ✓", fontSize = 12.sp, color = MColors.secondaryText)
         val lastErr = remember { ctx.getSharedPreferences("bubble", 0).getString("lastError", null) }
         lastErr?.let { Text("최근 막은 오류: $it", fontSize = 11.sp, color = MColors.secondaryText) }
-        Text("채팅 입력칸에 한국어로 답장을 쓰면 옆에 🌐 버튼이 뜹니다. 누르면 채팅 말투로 번역해서 바꿔 넣고, 길게 누르면 2~3가지 표현 중에 고릅니다. " +
+        Text("채팅 입력칸을 열면 💬가 나타납니다. 누르면 메시지를 골라 번역하고 답장을 넣을 수 있습니다. " +
             "답장 언어는 동시통역 화면의 왼쪽 언어입니다. 켜려면 접근성에서 'Morago 채팅 도우미'를 켜 주세요.",
             fontSize = 12.sp, color = MColors.secondaryText)
         if (!on.value && android.os.Build.VERSION.SDK_INT >= 33) {
@@ -491,8 +491,8 @@ private fun OtherAppsSection() {
         PickerRow("💬 떠 있는 버튼", bmodes[AppSettings.bubbleMode.coerceIn(0, 2)], bmodes) { i ->
             AppSettings.updateBubbleMode(i); com.inkas001.morago.core.ReplyButtonService.instance?.updateBubble()
         }
-        Text("💬·🌐는 다른 앱에서 입력칸이 열리면 저절로 나타나고, 실시간 통역 중과 Morago 화면에서는 숨습니다. " +
-            "💬를 누르면 화면의 최근 메시지 중에서 골라 번역하고, 끌어서 메시지 위에 놓으면 그 메시지를 바로 번역합니다.",
+        Text("💬는 다른 앱에서 입력칸이 열리면 저절로 나타나고, 실시간 통역 중과 Morago 화면에서는 숨습니다. " +
+            "💬를 누르면 화면의 최근 메시지 중에서 골라 번역하고, 끌어서 메시지 위에 놓으면 그 메시지를 바로 번역합니다. 화면 아래 ✕로 끌어다 놓으면 닫힙니다.",
             fontSize = 12.sp, color = MColors.secondaryText)
         // 진단: 접근성 연결 여부와 💬 상태
         var diag by remember { mutableStateOf<String?>(null) }
@@ -504,13 +504,7 @@ private fun OtherAppsSection() {
         }) { Text("💬 상태 확인 (시험으로 잠깐 띄우기)", color = MColors.purple, fontSize = 13.sp) }
         diag?.let { Text(it, fontSize = 12.sp, color = if (it.startsWith("✓")) MColors.purple else Color(0xFFFF3B30)) }
         Divider()
-        val modes = listOf("안 보이기", "번역 팝업을 쓴 채팅 앱에서만 (추천)", "모든 앱")
-        PickerRow("🌐 버튼 보이는 곳", modes[AppSettings.replyButtonMode.coerceIn(0, 2)], modes) { i -> AppSettings.updateReplyButtonMode(i) }
-        if (AppSettings.replyButtonMode == 1) TextButton(onClick = {
-            AppSettings.clearChatApps(); Toast.makeText(ctx, "채팅 앱 목록을 비웠습니다", Toast.LENGTH_SHORT).show()
-        }) { Text("채팅 앱 목록 비우기 (${AppSettings.chatApps().size}개)", fontSize = 12.sp, color = MColors.secondaryText) }
-        Divider()
-        ToggleRow("복사하면 바로 번역 창", "채팅에서 메시지를 '복사'하면 번역·답변 추천 창이 바로 뜹니다. (답장 번역 버튼이 켜져 있어야 함)",
+        ToggleRow("복사하면 바로 번역 창", "채팅에서 메시지를 '복사'하면 번역·답변 추천 창이 바로 뜹니다. (접근성 '채팅 도우미'가 켜져 있어야 함)",
             AppSettings.popupOnCopy) { AppSettings.updatePopupOnCopy(it) }
         Divider()
         PickerRow("답장 말투", com.inkas001.morago.core.ChatAssist.tones.firstOrNull { it.first == AppSettings.chatTone }?.second ?: "정중하게",

@@ -25,7 +25,30 @@ class FloatBubble(
     private val wm: WindowManager,
     private val onTap: () -> Unit,
     private val onDrop: (String) -> Unit,
+    private val onDismiss: () -> Unit = {},
 ) {
+    /** 끄는 동안 화면 아래에 보이는 ✕ (여기 놓으면 닫기) */
+    private var trash: TextView? = null
+    private var trashLp: WindowManager.LayoutParams? = null
+    private fun showTrash() {
+        if (trash != null) return
+        val (w, h) = screen(); val size = dp(60)
+        val t = TextView(svc).apply {
+            text = "✕"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#99000000")) }
+        }
+        val p = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = (w - size) / 2; y = h - size - dp(70) }
+        try { wm.addView(t, p); trash = t; trashLp = p } catch (_: Exception) {}
+    }
+    private fun hideTrash() { trash?.let { try { wm.removeView(it) } catch (_: Exception) {} }; trash = null }
+    /** 손가락이 ✕ 근처인지 */
+    private fun overTrash(x: Int, y: Int): Boolean {
+        val p = trashLp ?: return false; if (trash == null) return false
+        val cx = p.x + p.width / 2; val cy = p.y + p.height / 2; val r = dp(70)
+        return (x - cx) * (x - cx) + (y - cy) * (y - cy) < r * r
+    }
     private var view: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
     private var highlight: View? = null
@@ -83,23 +106,33 @@ class FloatBubble(
                 MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y; dragging = false; true }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX; val dy = e.rawY - downY
-                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) { dragging = true; v.alpha = 1f }
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) { dragging = true; v.alpha = 1f; showTrash() }
                     if (dragging) {
                         p.x = (startX + dx).toInt(); p.y = (startY + dy).toInt()
                         try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
+                        val near = overTrash(e.rawX.toInt(), e.rawY.toInt())
+                        trash?.scaleX = if (near) 1.25f else 1f; trash?.scaleY = trash?.scaleX ?: 1f
                         // 버튼 가운데 아래쪽의 메시지에 테두리
-                        markAt(e.rawX.toInt(), e.rawY.toInt())
+                        if (near) clearMark() else markAt(e.rawX.toInt(), e.rawY.toInt())
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     v.alpha = 0.85f
                     if (dragging) {
-                        val found = nodeAt(e.rawX.toInt(), e.rawY.toInt())
-                        clearMark()
-                        snapToEdge()
-                        val text = found?.let { textOf(it) }
-                        if (!text.isNullOrBlank()) onDrop(text)
+                        val dismiss = overTrash(e.rawX.toInt(), e.rawY.toInt())
+                        hideTrash()
+                        if (dismiss) {
+                            clearMark()
+                            p.x = startX; p.y = startY; try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
+                            hide(); onDismiss()
+                        } else {
+                            val found = nodeAt(e.rawX.toInt(), e.rawY.toInt())
+                            clearMark()
+                            snapToEdge()
+                            val text = found?.let { textOf(it) }
+                            if (!text.isNullOrBlank()) onDrop(text)
+                        }
                     } else onTap()
                     true
                 }
@@ -114,7 +147,7 @@ class FloatBubble(
     var lastError: String? = null
     val visible: Boolean get() = view?.visibility == View.VISIBLE && view?.isAttachedToWindow == true
 
-    fun hide() { view?.visibility = View.GONE; clearMark() }
+    fun hide() { view?.visibility = View.GONE; clearMark(); hideTrash() }
 
     fun remove() { clearMark(); view?.let { try { wm.removeView(it) } catch (_: Exception) {} }; view = null }
 

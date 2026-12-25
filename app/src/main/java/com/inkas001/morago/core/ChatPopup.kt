@@ -36,6 +36,76 @@ class ChatPopup(
 
     val isShowing get() = root != null
 
+    private val prefs get() = ctx.getSharedPreferences("bubble", 0)
+    private fun screenH(): Int = try {
+        if (android.os.Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.height() else ctx.resources.displayMetrics.heightPixels
+    } catch (_: Exception) { ctx.resources.displayMetrics.heightPixels }
+    private fun screenW(): Int = try {
+        if (android.os.Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.width() else ctx.resources.displayMetrics.widthPixels
+    } catch (_: Exception) { ctx.resources.displayMetrics.widthPixels }
+
+    /**
+     * 카드를 '움직일 수 있는 창'으로 띄움.
+     * - 화면 전체를 덮지 않음 → 뒤의 채팅 화면도 보이고 만질 수 있음
+     * - 위쪽 손잡이(━)를 끌어서 위아래로 옮김, 위치 기억
+     * - 입력칸을 누르면 키보드에 가리지 않게 화면 위쪽으로 올라감
+     */
+    private fun present(card: LinearLayout, focusable: Boolean, edit: EditText? = null) {
+        val maxH = (screenH() * 0.6f).toInt()
+        val width = minOf(screenW() - dp(24), dp(560))
+        val frame = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(Color.WHITE, 20); elevation = dp(12).toFloat()
+        }
+        // 손잡이 + ✕
+        val handle = FrameLayout(ctx).apply { setPadding(dp(12), dp(8), dp(8), dp(2)) }
+        handle.addView(TextView(ctx).apply {
+            text = "━━━"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#C7C7CC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        }, FrameLayout.LayoutParams(-1, dp(28)))
+        handle.addView(TextView(ctx).apply {
+            text = "✕"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setOnClickListener { close() }
+        }, FrameLayout.LayoutParams(dp(36), dp(28), Gravity.END))
+        frame.addView(handle)
+        val scroll = object : ScrollView(ctx) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+        }
+        card.background = null
+        card.setPadding(dp(18), 0, dp(18), dp(12))
+        scroll.addView(card)
+        frame.addView(scroll)
+
+        var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (!focusable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        val lp = WindowManager.LayoutParams(width, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, flags, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = prefs.getInt("popupY", dp(60)).coerceIn(dp(24), (screenH() - dp(200)).coerceAtLeast(dp(24)))
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        }
+        fun moveTo(y: Int) {
+            lp.y = y.coerceIn(dp(24), (screenH() - dp(120)).coerceAtLeast(dp(24)))
+            try { wm.updateViewLayout(frame, lp) } catch (_: Exception) {}
+        }
+        var downY = 0f; var startY = 0
+        handle.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { downY = e.rawY; startY = lp.y; true }
+                android.view.MotionEvent.ACTION_MOVE -> { moveTo(startY + (e.rawY - downY).toInt()); true }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    prefs.edit().putInt("popupY", lp.y).apply()
+                    if (kotlin.math.abs(e.rawY - downY) < dp(6) && e.x > handle.width - dp(48)) close()
+                    true
+                }
+                else -> false
+            }
+        }
+        // 입력칸을 누르면 키보드 위로 보이게 위쪽으로
+        edit?.setOnFocusChangeListener { _, has -> if (has && lp.y > dp(40)) moveTo(dp(30)) }
+        try { wm.addView(frame, lp); root = frame }
+        catch (e: Exception) { Toast.makeText(ctx, "팝업을 띄우지 못했습니다", Toast.LENGTH_SHORT).show() }
+    }
+
     fun close() {
         job?.cancel()
         root?.let { v ->
@@ -50,14 +120,7 @@ class ChatPopup(
     /** 💬 누르기: 화면의 최근 메시지 목록에서 고르기 (복사한 글도 맨 위에) */
     fun showPicker(messages: List<String>, clip: String?, onPick: (String) -> Unit) {
         close()
-        val dim = FrameLayout(ctx).apply { setBackgroundColor(Color.parseColor("#88000000")); setOnClickListener { close() } }
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL; background = rounded(Color.WHITE, 20)
-            setPadding(dp(18), dp(16), dp(18), dp(12)); isClickable = true
-        }
-        val scroll = ScrollView(ctx).apply { addView(card) }
-        dim.addView(scroll, FrameLayout.LayoutParams(minOf(ctx.resources.displayMetrics.widthPixels - dp(32), dp(560)),
-            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; isClickable = true }
         card.addView(TextView(ctx).apply {
             text = "번역할 메시지를 고르세요"; setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); setPadding(0, 0, 0, dp(6))
         })
@@ -85,9 +148,7 @@ class ChatPopup(
             text = "닫기"; gravity = Gravity.END; setTextColor(Color.parseColor("#8E8E93")); setPadding(dp(8), dp(10), dp(8), dp(4))
             setOnClickListener { close() }
         })
-        val lp = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
-        try { wm.addView(dim, lp); root = dim } catch (_: Exception) {}
+        present(card, focusable = false)
     }
 
     fun show(text: String) {
@@ -96,16 +157,7 @@ class ChatPopup(
         var from = ChatAssist.replyTarget()     // 왼쪽 = 상대 언어
         val to = ChatAssist.mine()              // 오른쪽 = 한국어
 
-        val dim = FrameLayout(ctx).apply { setBackgroundColor(Color.parseColor("#88000000")); setOnClickListener { close() } }
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(Color.WHITE, 20)
-            setPadding(dp(18), dp(16), dp(18), dp(12))
-            isClickable = true   // 카드 안을 눌러도 닫히지 않게
-        }
-        val scroll = ScrollView(ctx).apply { addView(card) }
-        dim.addView(scroll, FrameLayout.LayoutParams(minOf(ctx.resources.displayMetrics.widthPixels - dp(32), dp(560)),
-            ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; isClickable = true }
 
         // 언어: 왼쪽을 누르면 바꾸기
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -213,13 +265,8 @@ class ChatPopup(
             }
         }
 
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,   // 글을 쓸 수 있게 포커스 받음
-            PixelFormat.TRANSLUCENT,
-        ).apply { softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE }
-        try { wm.addView(dim, lp); root = dim } catch (e: Exception) { Toast.makeText(ctx, "팝업을 띄우지 못했습니다", Toast.LENGTH_SHORT).show(); return }
+        present(card, focusable = true, edit = edit)
+        if (root == null) return
         load()
     }
 

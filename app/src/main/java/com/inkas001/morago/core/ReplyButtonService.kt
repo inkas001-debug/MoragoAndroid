@@ -172,7 +172,8 @@ class ReplyButtonService : AccessibilityService() {
         AppSettings.init(this)
         TranslationMemory.init(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDrop = { t -> startPopupFrom(t) })
+        bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDrop = { t -> startPopupFrom(t) },
+            onDismiss = { dismissed = true; toast("💬 닫음 · 입력칸을 다시 열면 나타납니다") })
         scope.launch { delay(600); refreshBubble() }
         // 실시간 통역을 켜고 끌 때 💬·🌐 숨기기/다시 보이기
         scope.launch {
@@ -217,7 +218,7 @@ class ReplyButtonService : AccessibilityService() {
     fun updateBubble(pkg: String? = currentPkg) {
         val b = bubble ?: return
         val inMorago = moragoActive()
-        val show = forced || (AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago && !liveNow() &&
+        val show = forced || (!dismissed && AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago && !liveNow() &&
             pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
                 0 -> false
                 1 -> typing          // 답장을 입력할 때만 (입력칸이 열려 있을 때)
@@ -243,13 +244,15 @@ class ReplyButtonService : AccessibilityService() {
 
     /** 지금 다른 앱에서 입력칸이 열려 있는지 (깜빡이지 않게 닫힘은 늦게 반영) */
     private var typing = false
+    /** ✕로 닫았음 → 입력칸을 새로 열거나 앱이 바뀌면 다시 보임 */
+    private var dismissed = false
     private var typingOffJob: kotlinx.coroutines.Job? = null
     private fun setTyping(on: Boolean) {
         if (on) {
             typingOffJob?.cancel(); typingOffJob = null
             if (!typing) { typing = true; updateBubble() }
         } else if (typing && typingOffJob?.isActive != true) {
-            typingOffJob = scope.launch { delay(1200); typing = false; updateBubble() }
+            typingOffJob = scope.launch { delay(1200); typing = false; dismissed = false; updateBubble() }
         }
     }
 
@@ -293,7 +296,10 @@ class ReplyButtonService : AccessibilityService() {
         // (우리 💬·팝업 창이 생길 때 오는 Morago 이름의 알림은 무시: 그래서 💬가 바로 사라졌음)
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val p = e.packageName?.toString()
-            if (p != null && p != "com.android.systemui" && p != packageName) { currentPkg = p; forced = false; updateBubble(p) }
+            if (p != null && p != "com.android.systemui" && p != packageName) {
+                if (p != currentPkg) dismissed = false
+                currentPkg = p; forced = false; updateBubble(p)
+            }
         }
         // 분할화면에서 다른 쪽 창을 누르면: 지금 쓰는 앱 다시 확인
         if (e.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
@@ -339,11 +345,7 @@ class ReplyButtonService : AccessibilityService() {
         val node = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (node == null || !node.isEditable || node.isPassword) { setTyping(false); hideButtonSoon(); return }
         setTyping(true)   // 💬는 입력칸이 열리면 어느 앱이든 나타남
-        // 🌐 버튼은 설정한 곳에서만: 기본은 번역 팝업을 써 본 채팅 앱에서만
-        when (AppSettings.replyButtonMode) {
-            0 -> { hideButtonSoon(0); return }
-            1 -> if (pkg !in AppSettings.chatApps()) { hideButtonSoon(0); return }
-        }
+        return            // 🌐 입력칸 버튼은 없앴음 (💬 하나로 통일)
         val text = node.text?.toString().orEmpty()
         // 입력칸이 비어 있을 때 보이는 안내 문구(힌트)는 제외
         val hint = node.hintText?.toString()
