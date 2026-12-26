@@ -51,8 +51,9 @@ class ChatPopup(
      * - 입력칸을 누르면 키보드에 가리지 않게 화면 위쪽으로 올라감
      */
     private fun present(card: LinearLayout, focusable: Boolean, edit: EditText? = null) {
-        val maxH = (screenH() * 0.6f).toInt()
-        val width = minOf(screenW() - dp(24), dp(560))
+        // 크기는 기억해 둔 값 (오른쪽 아래 ◢를 끌어서 바꿈)
+        var maxH = prefs.getInt("popupH", (screenH() * 0.6f).toInt()).coerceIn(dp(160), screenH() - dp(60))
+        val width = prefs.getInt("popupW", minOf(screenW() - dp(24), dp(560))).coerceIn(dp(240), screenW())
         val frame = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(Color.WHITE, 20); elevation = dp(12).toFloat()
@@ -71,37 +72,63 @@ class ChatPopup(
             override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
         }
         card.background = null
-        card.setPadding(dp(18), 0, dp(18), dp(12))
+        card.setPadding(dp(18), 0, dp(18), dp(4))
         scroll.addView(card)
         frame.addView(scroll)
+        // 오른쪽 아래 크기 조절 손잡이
+        val resize = TextView(ctx).apply {
+            text = "◢"; gravity = Gravity.END or Gravity.BOTTOM
+            setTextColor(Color.parseColor("#B8A2F0")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setPadding(dp(8), 0, dp(8), dp(4))
+        }
+        frame.addView(resize, LinearLayout.LayoutParams(dp(48), dp(32)).apply { gravity = Gravity.END })
 
         var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         if (!focusable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         val lp = WindowManager.LayoutParams(width, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, flags, PixelFormat.TRANSLUCENT).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.TOP or Gravity.START
+            x = prefs.getInt("popupX", (screenW() - width) / 2).coerceIn(0, (screenW() - dp(120)).coerceAtLeast(0))
             y = prefs.getInt("popupY", dp(60)).coerceIn(dp(24), (screenH() - dp(200)).coerceAtLeast(dp(24)))
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
-        fun moveTo(y: Int) {
+        fun moveTo(x: Int, y: Int) {
+            lp.x = x.coerceIn(-(lp.width - dp(80)), (screenW() - dp(80)).coerceAtLeast(0))
             lp.y = y.coerceIn(dp(24), (screenH() - dp(120)).coerceAtLeast(dp(24)))
             try { wm.updateViewLayout(frame, lp) } catch (_: Exception) {}
         }
-        var downY = 0f; var startY = 0
+        // 손잡이(맨 위)를 끌면 상하좌우로 이동
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
         handle.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> { downY = e.rawY; startY = lp.y; true }
-                android.view.MotionEvent.ACTION_MOVE -> { moveTo(startY + (e.rawY - downY).toInt()); true }
+                android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; true }
+                android.view.MotionEvent.ACTION_MOVE -> { moveTo(startX + (e.rawX - downX).toInt(), startY + (e.rawY - downY).toInt()); true }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    prefs.edit().putInt("popupY", lp.y).apply()
-                    if (kotlin.math.abs(e.rawY - downY) < dp(6) && e.x > handle.width - dp(48)) close()
+                    prefs.edit().putInt("popupX", lp.x).putInt("popupY", lp.y).apply(); true
+                }
+                else -> false
+            }
+        }
+        // ◢를 끌면 너비·높이 조절
+        var startW = 0; var startH = 0
+        resize.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startW = lp.width; startH = maxH; true }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    lp.width = (startW + (e.rawX - downX).toInt()).coerceIn(dp(240), screenW() - lp.x.coerceAtLeast(0))
+                    maxH = (startH + (e.rawY - downY).toInt()).coerceIn(dp(160), screenH() - lp.y - dp(40))
+                    scroll.requestLayout()
+                    try { wm.updateViewLayout(frame, lp) } catch (_: Exception) {}
                     true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    prefs.edit().putInt("popupW", lp.width).putInt("popupH", maxH).apply(); true
                 }
                 else -> false
             }
         }
         // 입력칸을 누르면 키보드 위로 보이게 위쪽으로
-        edit?.setOnFocusChangeListener { _, has -> if (has && lp.y > dp(40)) moveTo(dp(30)) }
+        edit?.setOnFocusChangeListener { _, has -> if (has && lp.y > dp(40)) moveTo(lp.x, dp(30)) }
         try { wm.addView(frame, lp); root = frame }
         catch (e: Exception) { Toast.makeText(ctx, "팝업을 띄우지 못했습니다", Toast.LENGTH_SHORT).show() }
     }
@@ -219,8 +246,9 @@ class ChatPopup(
             setOnClickListener { onClick() }
         }
 
+        var auto = false
         fun load() {
-            fromBtn.text = "${from.name} ▾"
+            fromBtn.text = "${from.name} ▾" + if (auto) "  (자동)" else ""
             sendBtn.text = "${from.name}로 넣기"
             if (replyOnly) { trans.text = "${to.name}로 쓰면 ${from.name}로 번역해서 채팅 입력칸에 넣어요"; trans.textSize = 14f; return }
             trans.text = "번역 중…"; repLabel.text = ""; list.removeAllViews(); translated = null
@@ -251,7 +279,7 @@ class ChatPopup(
             val pm = PopupMenu(ctx, fromBtn)
             Lang.all.forEachIndexed { i, l -> pm.menu.add(0, i, i, l.name) }
             pm.setOnMenuItemClickListener { item ->
-                from = Lang.all[item.itemId]; ChatAssist.setReplyTarget(from); load(); true
+                from = Lang.all[item.itemId]; auto = false; ChatAssist.setReplyTarget(from); load(); true
             }
             pm.show()
         }
@@ -267,7 +295,15 @@ class ChatPopup(
 
         present(card, focusable = true, edit = edit)
         if (root == null) return
-        load()
+        if (replyOnly) { load(); return }
+        // 글자의 언어를 먼저 알아내서 왼쪽 언어로 (답장도 그 언어로)
+        fromBtn.text = "언어 확인 중…"; trans.text = "언어 확인 중…"
+        scope.launch {
+            val found = LangDetect.detect(text)
+            if (found != null && found.id != to.id && found.id != from.id) { from = found; auto = true; ChatAssist.setReplyTarget(found) }
+            else if (found != null && found.id == from.id) auto = true
+            load()
+        }
     }
 
     private fun insert(t: String) {
