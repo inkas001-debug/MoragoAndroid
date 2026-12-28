@@ -78,7 +78,7 @@ class SubsService : Service() {
             val buf = ShortArray(1600)    // 0.1초
             val bytes = ByteArray(3200)
             var cur = ByteArrayOutputStream()
-            var heard = false; var quietMs = 0; var lenMs = 0
+            var heard = false; var quietMs = 0; var lenMs = 0; var ep = 0
             while (capturing) {
                 val n = r.read(buf, 0, buf.size)
                 if (n <= 0) continue
@@ -88,12 +88,16 @@ class SubsService : Service() {
                     bytes[i * 2] = (buf[i].toInt() and 0xff).toByte(); bytes[i * 2 + 1] = (buf[i].toInt() shr 8 and 0xff).toByte()
                 }
                 val ms = n * 1000 / rate
-                if (peak > 700) { heard = true; quietMs = 0 } else quietMs += ms
+                if (peak > 700) {
+                    if (!heard) { ep = LiveSubs.epoch; LiveSubs.setHearing(true) }
+                    heard = true; quietMs = 0
+                } else quietMs += ms
                 if (heard) { cur.write(bytes, 0, n * 2); lenMs += ms }
                 // 문장 끝: 말한 뒤 0.7초 조용 / 너무 길면 8초에서 자름
                 if (heard && (quietMs >= 700 || lenMs >= 8000)) {
-                    if (lenMs - quietMs >= 500) LiveSubs.feed(cur.toByteArray())
+                    if (lenMs - quietMs >= 500) LiveSubs.feed(cur.toByteArray(), ep)
                     cur = ByteArrayOutputStream(); heard = false; quietMs = 0; lenMs = 0
+                    LiveSubs.setHearing(false)
                 }
             }
         }.start()

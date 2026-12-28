@@ -24,7 +24,28 @@ import java.net.URL
  * 번역을 소리로 읽어 주지 않음.
  */
 object LiveSubs {
-    data class Sub(val text: String, val tr: String, val lang: Lang?)
+    /** divider = '다음 영상' 구분선, epoch = 몇 번째 화면(영상)에서 나온 말인지 */
+    data class Sub(val text: String, val tr: String, val lang: Lang?, val epoch: Int = 0, val divider: Boolean = false)
+
+    /** 지금 화면(영상) 번호: 다음 영상으로 넘기면 1 늘어남 */
+    @Volatile var epoch = 0; private set
+    /** 지금 말소리가 들리는 중 (🎙 … 표시) */
+    @Volatile var hearing = false; private set
+    private var lastNewScreen = 0L
+
+    internal fun setHearing(on: Boolean) { if (hearing != on) { hearing = on; post { } } }
+
+    /** 다음 영상·다른 화면: 작은 자막은 비우고 큰 창 기록에는 구분선 */
+    fun newScreen() {
+        if (!running) return
+        val now = System.currentTimeMillis()
+        if (now - lastNewScreen < 1500) return
+        lastNewScreen = now
+        post {
+            epoch++
+            if (lines.isNotEmpty() && !lines.last().divider) lines.add(Sub("", "", null, epoch, divider = true))
+        }
+    }
 
     val lines = mutableListOf<Sub>()          // 메인 스레드에서만
     @Volatile var running = false; private set
@@ -37,7 +58,7 @@ object LiveSubs {
 
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var queue = Channel<ByteArray>(6, BufferOverflow.DROP_OLDEST)
+    private var queue = Channel<Pair<ByteArray, Int>>(6, BufferOverflow.DROP_OLDEST)
     private const val RATE = 16000
 
     private fun post(f: () -> Unit) = main.post { f(); listener?.invoke() }
@@ -45,18 +66,18 @@ object LiveSubs {
     /** 허용을 받은 뒤 시작 */
     fun start(ctx: Context, code: Int, data: Intent) {
         if (running) return
-        running = true; paused = false; detected = null
-        post { lines.clear(); status = "듣는 중…" }
+        running = true; paused = false; detected = null; hearing = false
+        post { lines.clear(); epoch = 0; status = "듣는 중…" }
         queue = Channel(6, BufferOverflow.DROP_OLDEST)
         val q = queue
-        scope.launch { for (pcm in q) work(pcm) }
+        scope.launch { for ((pcm, ep) in q) work(pcm, ep) }
         val i = Intent(ctx, SubsService::class.java).putExtra("code", code).putExtra("data", data)
         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
     }
 
     fun stop(ctx: Context) {
         if (!running) return
-        running = false
+        running = false; hearing = false
         queue.close()
         ctx.stopService(Intent(ctx, SubsService::class.java))
         post { status = "자막 꺼짐" }
@@ -70,9 +91,9 @@ object LiveSubs {
     }
 
     /** 문장 한 조각 (서비스 스레드) */
-    internal fun feed(pcm: ByteArray) { if (running && !paused) queue.trySend(pcm) }
+    internal fun feed(pcm: ByteArray, ep: Int) { if (running && !paused) queue.trySend(pcm to ep) }
 
-    private suspend fun work(pcm: ByteArray) {
+    private suspend fun work(pcm: ByteArray, ep: Int) {
         if (AppSettings.apiKey(Engine.GEMINI).isBlank()) { post { status = "AI(Gemini) 키가 있어야 자막을 만들 수 있습니다" }; return }
         post { status = "받아 적는 중…" }
         val prev = synchronized(lines) { lines.takeLast(2).joinToString(" ") { it.text } }
@@ -82,7 +103,14 @@ object LiveSubs {
         AIUsage.record(r.text.length * 2 + 300)
         post {
             if (r.lang != null) detected = r.lang
-            lines.add(r); if (lines.size > 300) lines.removeAt(0)
+            val sub = r.copy(epoch = ep)
+            if (ep == epoch) lines.add(sub)
+            else {
+                // 넘기기 전 영상의 말이 늦게 도착: 큰 창 기록에서 그 영상 자리(다음 구분선 앞)에 넣음
+                val idx = lines.indexOfFirst { it.divider && it.epoch == ep + 1 }
+                if (idx >= 0) lines.add(idx, sub) else lines.add(sub)
+            }
+            if (lines.size > 300) lines.removeAt(0)
             status = if (paused) "일시정지" else "듣는 중…"
         }
     }

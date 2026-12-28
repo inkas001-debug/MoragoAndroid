@@ -203,6 +203,9 @@ class ChatPopup(
     /** 자막 작게 보기를 누를 때 💬로 크게 돌아오기 위해 (서비스에 알림) */
     var onSubsSmall: ((Boolean) -> Unit)? = null
     private var small: View? = null
+    /** 작은 자막의 손잡이(⠿)·크기(◢) 창 */
+    private val grips = mutableListOf<View>()
+    private fun removeGrips() { grips.forEach { try { wm.removeView(it) } catch (_: Exception) {} }; grips.clear() }
 
     /** 사용자가 ✕·닫기를 눌렀을 때 */
     fun userClose() {
@@ -217,6 +220,7 @@ class ChatPopup(
         LiveSubs.listener = null
         root?.let { v -> hideKeyboard(v); try { wm.removeView(v) } catch (_: Exception) {} }
         small?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        removeGrips()
         root = null; small = null; curScroll = null
         if (mode == Mode.SUBS_SMALL) onSubsSmall?.invoke(false)
         mode = Mode.NONE
@@ -226,6 +230,7 @@ class ChatPopup(
         val wasAny = root != null || small != null
         LiveSubs.listener = null
         small?.let { try { wm.removeView(it) } catch (_: Exception) {} }; small = null
+        removeGrips()
         if (mode == Mode.SUBS_SMALL) onSubsSmall?.invoke(false)
         mode = Mode.NONE; backToSubs = false
         job?.cancel(); extraJobs.forEach { it.cancel() }; extraJobs.clear()
@@ -491,6 +496,12 @@ class ChatPopup(
         val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; isClickable = true }
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         card.addView(list)
+        val hearingView = TextView(ctx).apply {
+            text = "🎙 …"; setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f); setPadding(dp(4), dp(4), dp(4), dp(4))
+            visibility = View.GONE
+        }
+        card.addView(hearingView)
+        blink(hearingView)
         val empty = TextView(ctx).apply {
             text = "영상 소리를 기다리는 중… 말소리가 나오면 여기에 자막이 생겨요.\n줄을 누르면 그 문장에 답글을 쓸 수 있어요."
             setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); setPadding(dp(4), dp(10), dp(4), dp(10))
@@ -514,13 +525,27 @@ class ChatPopup(
             val sc = curScroll
             val atBottom = sc == null || sc.scrollY + sc.height >= card.height - dp(40)
             val all = LiveSubs.lines
-            if (all.size < shown) { list.removeAllViews(); shown = 0 }
-            while (shown < all.size) {
-                val s = all[shown]
-                val row = subRow(s) { show(s.text, fromSubs = true) }
-                scaleTexts(row, fontScale)
-                list.addView(row); shown++
+            if (all.size != shown) {
+                list.removeAllViews()
+                val newest = all.lastOrNull { !it.divider && it.epoch == LiveSubs.epoch }
+                all.forEach { s ->
+                    if (s.divider) {
+                        list.addView(TextView(ctx).apply {
+                            text = "──────  다음 영상  ──────"; gravity = Gravity.CENTER
+                            setTextColor(Color.parseColor("#B8A2F0")); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(12) * fontScale)
+                            setPadding(0, dp(8), 0, dp(8))
+                        })
+                    } else {
+                        val row = subRow(s) { show(s.text, fromSubs = true) }
+                        scaleTexts(row, fontScale)
+                        // 지금 자막은 연보라 배경으로 강조
+                        if (s === newest) row.background = rounded(Color.parseColor("#EFE7FF"), 10)
+                        list.addView(row)
+                    }
+                }
+                shown = all.size
             }
+            hearingView.visibility = if (LiveSubs.running && LiveSubs.hearing) View.VISIBLE else View.GONE
             empty.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
             // 맨 아래를 보고 있었으면 새 줄을 따라감 (위로 올려 보면 멈춤)
             if (atBottom) sc?.post { sc.fullScroll(View.FOCUS_DOWN) }
@@ -529,45 +554,111 @@ class ChatPopup(
         refresh()
     }
 
-    /** 자막 작게: 최근 2줄만, 손가락이 통과 → 영상을 넘길 수 있음. 💬를 누르면 크게 */
+    /** 깜빡이기 (🎙 … 표시) */
+    private fun blink(v: View) {
+        val a = android.view.animation.AlphaAnimation(1f, 0.25f).apply {
+            duration = 600; repeatMode = android.view.animation.Animation.REVERSE; repeatCount = android.view.animation.Animation.INFINITE
+        }
+        v.startAnimation(a)
+    }
+
+    /**
+     * 자막 작게: 최근 4쌍(원문+번역). 자막 부분은 손가락이 통과 → 영상을 넘길 수 있음.
+     * ⠿(왼쪽 위)를 끌면 이동, ◢(오른쪽 아래)를 끌면 크기 조절. 💬(📺)를 누르면 크게.
+     */
     private fun showSubsSmall() {
         swap()
-        val key = "S"
-        val w = prefs.getInt("popupW2$key", minOf((screenW() * 0.85f).toInt(), dp(480))).coerceIn(dp(220), screenW())
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = rounded(Color.parseColor("#B3000000"), 14)
-        }
-        val lp = WindowManager.LayoutParams(w, WindowManager.LayoutParams.WRAP_CONTENT,
+        val key = "SS"
+        val box = FrameLayout(ctx).apply { background = rounded(Color.parseColor("#B3000000"), 14) }
+        val inner = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)) }
+        box.addView(inner, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))   // 높이를 줄이면 위(오래된 줄)부터 잘림
+        val w0 = prefs.getInt("popupW2$key", minOf((screenW() * 0.9f).toInt(), dp(520))).coerceIn(dp(200), screenW())
+        val h0 = prefs.getInt("popupH2$key", -2)
+        val lp = WindowManager.LayoutParams(w0, if (h0 > 0) h0 else WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = prefs.getInt("popupX$key", (screenW() - w) / 2).coerceIn(0, (screenW() - dp(120)).coerceAtLeast(0))
+            x = prefs.getInt("popupX$key", (screenW() - w0) / 2).coerceIn(0, (screenW() - dp(120)).coerceAtLeast(0))
             y = prefs.getInt("popupY$key", dp(60)).coerceIn(dp(24), (screenH() - dp(120)).coerceAtLeast(dp(24)))
         }
+        fun tv(t: String, color: Int, sp: Int, bold: Boolean) = TextView(ctx).apply {
+            text = t; setTextColor(color); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(sp) * fontScale)
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
         fun refresh() {
-            box.removeAllViews()
-            val last = LiveSubs.lines.takeLast(2)
-            if (last.isEmpty()) box.addView(TextView(ctx).apply {
-                text = if (LiveSubs.running) "📺 ${LiveSubs.status}" else "⏹ ${LiveSubs.status}"
-                setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(13) * fontScale)
-            })
-            last.forEach { s ->
-                box.addView(TextView(ctx).apply { text = s.text; setTextColor(Color.parseColor("#DDDDDD")); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(13) * fontScale) })
-                box.addView(TextView(ctx).apply {
-                    text = s.tr; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(16) * fontScale)
-                    setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 0, 0, dp(4))
+            inner.removeAllViews()
+            val cur = LiveSubs.lines.filter { !it.divider && it.epoch == LiveSubs.epoch }.takeLast(4)
+            if (cur.isEmpty()) inner.addView(tv((if (LiveSubs.running) "📺 " else "⏹ ") + LiveSubs.status, Color.WHITE, 13, false))
+            cur.forEachIndexed { i, s ->
+                val now = i == cur.lastIndex
+                // 지금 자막은 밝고 굵게, 지난 줄은 흐리게
+                inner.addView(tv(s.text, if (now) Color.parseColor("#E6E6E6") else Color.parseColor("#8A8A8A"), 12, false))
+                inner.addView(tv(s.tr, if (now) Color.WHITE else Color.parseColor("#A8A8A8"), if (now) 16 else 14, now).apply {
+                    setPadding(0, 0, 0, dp(5))
+                    if (now) setShadowLayer(4f, 0f, 1f, Color.BLACK)
                 })
             }
-            if (!LiveSubs.running && LiveSubs.lines.isNotEmpty()) box.addView(TextView(ctx).apply {
-                text = "⏹ 자막 꺼짐"; setTextColor(Color.parseColor("#FFB4B4")); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(12) * fontScale)
-            })
+            if (LiveSubs.running && LiveSubs.hearing) inner.addView(tv("🎙 …", Color.parseColor("#C9B6FF"), 13, false).also { blink(it) })
+            if (!LiveSubs.running && LiveSubs.lines.isNotEmpty()) inner.addView(tv("⏹ 자막 꺼짐", Color.parseColor("#FFB4B4"), 12, false))
         }
         try { wm.addView(box, lp); small = box } catch (e: Exception) { return }
+
+        // 손잡이·크기 창 (이 작은 부분만 손가락을 받음)
+        val g = dp(34)
+        fun gripView(label: String) = TextView(ctx).apply {
+            text = label; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            background = rounded(Color.parseColor("#CC8E44EC"), 10)
+        }
+        fun gripLp() = WindowManager.LayoutParams(g, g, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
+            .apply { gravity = Gravity.TOP or Gravity.START }
+        val move = gripView("⠿"); val moveLp = gripLp()
+        val size = gripView("◢"); val sizeLp = gripLp()
+        fun placeGrips() {
+            val bw = if (box.width > 0) box.width else lp.width
+            val bh = if (box.height > 0) box.height else dp(80)
+            moveLp.x = lp.x - g / 3; moveLp.y = lp.y - g / 3
+            sizeLp.x = lp.x + bw - g * 2 / 3; sizeLp.y = lp.y + bh - g * 2 / 3
+            try { wm.updateViewLayout(move, moveLp); wm.updateViewLayout(size, sizeLp) } catch (_: Exception) {}
+        }
+        try { wm.addView(move, moveLp); grips += move; wm.addView(size, sizeLp); grips += size } catch (_: Exception) {}
+        box.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeGrips() }
+        var dx = 0f; var dy = 0f; var sx = 0; var sy = 0; var sw = 0; var sh = 0
+        move.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sx = lp.x; sy = lp.y; true }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    lp.x = (sx + (e.rawX - dx).toInt()).coerceIn(-(lp.width - dp(60)), screenW() - dp(60))
+                    lp.y = (sy + (e.rawY - dy).toInt()).coerceIn(dp(10), screenH() - dp(60))
+                    try { wm.updateViewLayout(box, lp) } catch (_: Exception) {}
+                    placeGrips(); true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    prefs.edit().putInt("popupX$key", lp.x).putInt("popupY$key", lp.y).apply(); true
+                }
+                else -> false
+            }
+        }
+        size.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sw = box.width; sh = box.height; true }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    lp.width = (sw + (e.rawX - dx).toInt()).coerceIn(dp(200), screenW() - lp.x.coerceAtLeast(0))
+                    lp.height = (sh + (e.rawY - dy).toInt()).coerceIn(dp(60), screenH() - lp.y - dp(20))
+                    try { wm.updateViewLayout(box, lp) } catch (_: Exception) {}
+                    placeGrips(); true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    prefs.edit().putInt("popupW2$key", lp.width).putInt("popupH2$key", lp.height).apply(); true
+                }
+                else -> false
+            }
+        }
         mode = Mode.SUBS_SMALL
         onSubsSmall?.invoke(true)
         LiveSubs.listener = { refresh() }
         refresh()
+        box.post { placeGrips() }
     }
 }

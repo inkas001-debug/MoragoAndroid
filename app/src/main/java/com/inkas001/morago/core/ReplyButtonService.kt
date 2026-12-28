@@ -341,6 +341,42 @@ class ReplyButtonService : AccessibilityService() {
     }
 
     // ---------- 영상 자막 ----------
+    private var subsPkg: String? = null; private var subsWindow: String? = null
+    private var scrollSum = 0; private var scrollAt = 0L
+    private val pagerIndex = HashMap<String, Int>()
+    /** 다음 영상으로 넘기거나 다른 화면으로 가면 작은 자막 비우기 */
+    private fun watchScreenForSubs(e: AccessibilityEvent) {
+        val pkg = e.packageName?.toString() ?: return
+        if (pkg == packageName || pkg == "com.android.systemui" || isKeyboard(pkg)) return
+        when (e.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                val win = e.className?.toString()
+                // 다른 앱·다른 화면(액티비티)으로 바뀜. 같은 화면 안의 작은 창(댓글 등)은 무시
+                val isActivity = win != null && !win.startsWith("android.widget") && !win.startsWith("android.app.Dialog")
+                if (pkg != subsPkg || (isActivity && win != subsWindow && subsWindow != null)) {
+                    if (subsPkg != null) LiveSubs.newScreen()
+                }
+                subsPkg = pkg; if (isActivity) subsWindow = win
+            }
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
+                val h = try { (wm?.currentWindowMetrics?.bounds?.height()) ?: resources.displayMetrics.heightPixels } catch (_: Throwable) { resources.displayMetrics.heightPixels }
+                val now = System.currentTimeMillis()
+                if (now - scrollAt > 900) scrollSum = 0
+                scrollAt = now
+                val dy = if (android.os.Build.VERSION.SDK_INT >= 28) e.scrollDeltaY else 0
+                if (dy != 0 && dy != -1) {
+                    scrollSum += dy
+                    // 화면 절반 이상 넘겼으면 다음 영상 (타임라인에서 살짝 움직인 것은 무시)
+                    if (kotlin.math.abs(scrollSum) > h / 2) { scrollSum = 0; LiveSubs.newScreen() }
+                } else {
+                    // 한 장씩 넘기는 화면(쇼츠·틱톡)은 몇 번째 영상인지가 바뀜
+                    val key = pkg + "/" + (e.source?.viewIdResourceName ?: e.className)
+                    val idx = e.fromIndex
+                    if (idx >= 0) { val old = pagerIndex.put(key, idx); if (old != null && old != idx) LiveSubs.newScreen() }
+                }
+            }
+        }
+    }
     private fun startSubs() {
         if (LiveSubs.running) { makePopup()?.showSubs(); return }
         if (AppSettings.apiKey(Engine.GEMINI).isBlank()) { toast("영상 자막은 AI(Gemini) 키가 있어야 합니다 (설정에서 넣어 주세요)"); return }
@@ -355,6 +391,7 @@ class ReplyButtonService : AccessibilityService() {
             delay(300)
             val p = makePopup() ?: return@launch
             p.onClosed = { updateBubble() }
+            subsPkg = currentPkg; subsWindow = null; pagerIndex.clear()
             p.showSubs(smallView = true)
             toast("📺 자막 시작 · 💬를 누르면 크게 보고, 끄거나 언어를 바꿀 수 있어요")
             updateBubble()
@@ -393,6 +430,7 @@ class ReplyButtonService : AccessibilityService() {
         if (e == null) return
         // 채팅 도우미를 꺼 두면 아무것도 하지 않음
         if (!AppSettings.chatHelperOn) { hideAll(); bubble?.hide(); return }
+        if (LiveSubs.running) watchScreenForSubs(e)
         // 앱이 바뀌면 💬 보이기/숨기기
         // (우리 💬·팝업 창이 생길 때 오는 Morago 이름의 알림은 무시: 그래서 💬가 바로 사라졌음)
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
