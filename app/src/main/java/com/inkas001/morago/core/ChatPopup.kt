@@ -65,10 +65,11 @@ class ChatPopup(
     private var curScroll: ScrollView? = null
 
     private fun present(card: LinearLayout, focusable: Boolean, edit: EditText? = null,
-                        key: String = "", topBar: View? = null, onX: (() -> Unit)? = null, fixedHeight: Boolean = false) {
+                        key: String = "", topBar: View? = null, onX: (() -> Unit)? = null, fixedHeight: Boolean = false,
+                        defW: Float = 0.85f, defH: Float = 0.45f) {
         // 크기·위치는 모드별로 기억 (오른쪽 아래 ◢를 끌어서 바꿈)
-        var maxH = prefs.getInt("popupH2$key", (screenH() * 0.45f).toInt()).coerceIn(dp(140), screenH() - dp(60))
-        val width = prefs.getInt("popupW2$key", minOf((screenW() * 0.85f).toInt(), dp(480))).coerceIn(dp(220), screenW())
+        var maxH = prefs.getInt("popupH2$key", (screenH() * defH).toInt()).coerceIn(dp(140), screenH() - dp(60))
+        val width = prefs.getInt("popupW2$key", minOf((screenW() * defW).toInt(), dp(480))).coerceIn(dp(220), screenW())
         val frame = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(Color.WHITE, 20); elevation = dp(12).toFloat()
@@ -76,7 +77,7 @@ class ChatPopup(
         // 손잡이 + ✕
         val handle = FrameLayout(ctx).apply { setPadding(dp(12), dp(8), dp(8), dp(2)) }
         handle.addView(TextView(ctx).apply {
-            text = "━━━"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#C7C7CC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            text = "⠿ 끌어서 이동"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#AEAEB2")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         }, FrameLayout.LayoutParams(-1, dp(28)))
         handle.addView(TextView(ctx).apply {
             text = "✕"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -115,14 +116,21 @@ class ChatPopup(
         }
         val thumb = View(ctx).apply { background = rounded(Color.parseColor("#B8A2F0"), 6) }
         track.addView(thumb, FrameLayout.LayoutParams(-1, dp(40)))
-        body.addView(track, LinearLayout.LayoutParams(dp(12), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+        body.addView(track, LinearLayout.LayoutParams(dp(16), ViewGroup.LayoutParams.MATCH_PARENT).apply {
             rightMargin = dp(6); topMargin = dp(2); bottomMargin = dp(2)
         })
         frame.addView(body)
         fun updateThumb() {
             val content = card.height; val view = scroll.height; val th = track.height
-            if (content <= view || th == 0) { track.visibility = View.INVISIBLE; return }
-            track.visibility = View.VISIBLE
+            if (th == 0) return
+            // 내용이 적어도 막대 자리는 보이게 (흐리게)
+            if (content <= view) {
+                thumb.alpha = 0.3f; thumb.translationY = 0f
+                val lpT = thumb.layoutParams as FrameLayout.LayoutParams
+                if (lpT.height != th) { lpT.height = th; thumb.layoutParams = lpT }
+                return
+            }
+            thumb.alpha = 1f
             val h = (th * view.toFloat() / content).toInt().coerceAtLeast(dp(28))
             val lpT = thumb.layoutParams as FrameLayout.LayoutParams
             if (lpT.height != h) { lpT.height = h; thumb.layoutParams = lpT }
@@ -520,7 +528,7 @@ class ChatPopup(
             setPadding(dp(4), dp(12), dp(4), dp(4))
             setOnClickListener { show("", fromSubs = true) }
         })
-        present(card, focusable = false, key = "S", topBar = bar, fixedHeight = true)
+        present(card, focusable = false, key = "S2", topBar = bar, fixedHeight = true, defW = 0.75f, defH = 0.30f)
         if (root == null) return
         mode = Mode.SUBS
         var shown = 0
@@ -578,16 +586,15 @@ class ChatPopup(
         swap()
         val key = "SS"
         val box = FrameLayout(ctx).apply { background = rounded(Color.parseColor("#B3000000"), 14) }
-        val inner = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)) }
-        box.addView(inner, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))   // 위에서 아래로 쌓임
-        // 꽉 차면 맨 위(오래된 줄)부터 빼기
-        inner.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (box.height > 0 && inner.height > box.height && inner.childCount > 1 && inner.getChildAt(0).tag == "past")
-                inner.post { if (inner.childCount > 1 && inner.getChildAt(0).tag == "past") inner.removeViewAt(0) }
-        }
+        // 지금 영상의 자막을 위에서 아래로 쌓고, 늘 최신 줄이 보이게 아래로 따라감 (오른쪽 막대로 지난 줄 보기)
+        val sv = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; isFillViewport = false }
+        val inner = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(22), dp(10)) }
+        sv.addView(inner)
+        box.addView(sv, FrameLayout.LayoutParams(-1, -1))
+        var userScrollUntil = 0L
         val w0 = prefs.getInt("popupW2$key", minOf((screenW() * 0.9f).toInt(), dp(520))).coerceIn(dp(200), screenW())
-        val h0 = prefs.getInt("popupH2$key", -2)
-        val lp = WindowManager.LayoutParams(w0, if (h0 > 0) h0 else WindowManager.LayoutParams.WRAP_CONTENT,
+        val h0 = prefs.getInt("popupH2$key", dp(190))
+        val lp = WindowManager.LayoutParams(w0, h0.coerceAtLeast(dp(60)),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply {
@@ -601,7 +608,7 @@ class ChatPopup(
         }
         fun refresh() {
             inner.removeAllViews()
-            val cur = LiveSubs.lines.filter { !it.divider && it.epoch == LiveSubs.epoch }.takeLast(4)
+            val cur = LiveSubs.lines.filter { !it.divider && it.epoch == LiveSubs.epoch }.takeLast(30)
             if (cur.isEmpty()) inner.addView(tv((if (LiveSubs.running) "📺 " else "⏹ ") + LiveSubs.status, Color.WHITE, 13, false))
             cur.forEachIndexed { i, s ->
                 val now = i == cur.lastIndex
@@ -623,14 +630,15 @@ class ChatPopup(
                         LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT).apply { rightMargin = dp(8) })
                     pair.addView(LinearLayout(ctx).apply {
                         orientation = LinearLayout.VERTICAL
-                        addView(tv(s.text, Color.parseColor("#FFE066"), 14, true))
-                        addView(tv(s.tr, Color.WHITE, 17, true).apply { setShadowLayer(4f, 0f, 1f, Color.BLACK) })
+                        addView(tv(s.text, Color.parseColor("#FFE066"), 16, true))
+                        addView(tv(s.tr, Color.WHITE, 16, true).apply { setShadowLayer(4f, 0f, 1f, Color.BLACK) })
                     })
                     inner.addView(pair, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
                 }
             }
-            if (LiveSubs.running && LiveSubs.hearing) inner.addView(tv("🎙 …", Color.parseColor("#C9B6FF"), 13, false).also { blink(it) })
             if (!LiveSubs.running && LiveSubs.lines.isNotEmpty()) inner.addView(tv("⏹ 자막 꺼짐", Color.parseColor("#FFB4B4"), 12, false))
+            // 지난 줄을 보고 있지 않으면 최신 줄로
+            if (System.currentTimeMillis() > userScrollUntil) sv.post { sv.fullScroll(View.FOCUS_DOWN) }
         }
         try { wm.addView(box, lp); small = box } catch (e: Exception) { return }
 
@@ -645,14 +653,51 @@ class ChatPopup(
             .apply { gravity = Gravity.TOP or Gravity.START }
         val move = gripView("⠿"); val moveLp = gripLp()
         val size = gripView("◢"); val sizeLp = gripLp()
+        // 오른쪽 스크롤 막대 (이 막대만 손가락을 받음)
+        val bar = FrameLayout(ctx).apply { background = rounded(Color.parseColor("#33FFFFFF"), 6) }
+        val thumb = View(ctx).apply { background = rounded(Color.parseColor("#CCC9B6FF"), 6) }
+        bar.addView(thumb, FrameLayout.LayoutParams(-1, dp(30)))
+        val barW = dp(16)
+        val barLp = WindowManager.LayoutParams(barW, dp(60), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
+            .apply { gravity = Gravity.TOP or Gravity.START }
+        fun updateThumb() {
+            val content = inner.height; val view = sv.height; val th = bar.height
+            if (th == 0 || view == 0) return
+            val h = if (content <= view) th else (th * view.toFloat() / content).toInt().coerceAtLeast(dp(20))
+            val lpT = thumb.layoutParams as FrameLayout.LayoutParams
+            if (lpT.height != h) { lpT.height = h; thumb.layoutParams = lpT }
+            thumb.alpha = if (content <= view) 0.3f else 1f
+            thumb.translationY = if (content <= view) 0f else (th - h) * (sv.scrollY.toFloat() / (content - view)).coerceIn(0f, 1f)
+        }
+        sv.setOnScrollChangeListener { _, _, _, _, _ -> updateThumb() }
+        inner.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> bar.post { updateThumb() } }
+        bar.setOnTouchListener { _, e ->
+            val content = inner.height; val view = sv.height
+            if (content > view) {
+                val h = thumb.height
+                val f = ((e.y - h / 2f) / (bar.height - h).coerceAtLeast(1)).coerceIn(0f, 1f)
+                sv.scrollTo(0, (f * (content - view)).toInt())
+            }
+            // 손을 떼고 3초 동안은 지난 줄을 보게 둠
+            userScrollUntil = System.currentTimeMillis() + 3000
+            if (e.actionMasked == android.view.MotionEvent.ACTION_UP)
+                sv.postDelayed({ if (System.currentTimeMillis() >= userScrollUntil) sv.fullScroll(View.FOCUS_DOWN) }, 3050)
+            true
+        }
         fun placeGrips() {
             val bw = if (box.width > 0) box.width else lp.width
-            val bh = if (box.height > 0) box.height else dp(80)
+            val bh = if (box.height > 0) box.height else lp.height.coerceAtLeast(dp(80))
             moveLp.x = lp.x - g / 3; moveLp.y = lp.y - g / 3
             sizeLp.x = lp.x + bw - g * 2 / 3; sizeLp.y = lp.y + bh - g * 2 / 3
-            try { wm.updateViewLayout(move, moveLp); wm.updateViewLayout(size, sizeLp) } catch (_: Exception) {}
+            barLp.x = lp.x + bw - barW - dp(4); barLp.y = lp.y + dp(8)
+            barLp.height = (bh - dp(8) - g).coerceAtLeast(dp(30))
+            try { wm.updateViewLayout(move, moveLp); wm.updateViewLayout(size, sizeLp); wm.updateViewLayout(bar, barLp) } catch (_: Exception) {}
         }
-        try { wm.addView(move, moveLp); grips += move; wm.addView(size, sizeLp); grips += size } catch (_: Exception) {}
+        try {
+            wm.addView(bar, barLp); grips += bar
+            wm.addView(move, moveLp); grips += move; wm.addView(size, sizeLp); grips += size
+        } catch (_: Exception) {}
         box.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeGrips() }
         var dx = 0f; var dy = 0f; var sx = 0; var sy = 0; var sw = 0; var sh = 0
         move.setOnTouchListener { _, e ->
