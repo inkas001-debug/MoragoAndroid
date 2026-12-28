@@ -492,8 +492,7 @@ class ChatPopup(
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         card.addView(list)
         val empty = TextView(ctx).apply {
-            text = "영상 소리를 기다리는 중… 말소리가 나오면 여기에 자막이 생겨요.
-줄을 누르면 그 문장에 답글을 쓸 수 있어요."
+            text = "영상 소리를 기다리는 중… 말소리가 나오면 여기에 자막이 생겨요.\n줄을 누르면 그 문장에 답글을 쓸 수 있어요."
             setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); setPadding(dp(4), dp(10), dp(4), dp(10))
         }
         card.addView(empty)
