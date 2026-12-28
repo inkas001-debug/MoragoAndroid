@@ -25,6 +25,7 @@ class FloatBubble(
     private val wm: WindowManager,
     private val onTap: () -> Unit,
     private val onDrop: (String) -> Unit,
+    private val onDropVoice: (Int, Int) -> Unit = { _, _ -> },
     private val onDismiss: () -> Unit = {},
 ) {
     /** 끄는 동안 화면 아래에 보이는 ✕ (여기 놓으면 닫기) */
@@ -131,7 +132,9 @@ class FloatBubble(
                             clearMark()
                             snapToEdge()
                             val text = found?.let { textOf(it) }
-                            if (!text.isNullOrBlank()) onDrop(text)
+                            // 음성 메시지(글자 없음, 재생 시간·'음성' 표시)는 소리를 들어서 번역
+                            if (text.isNullOrBlank() || looksVoice(text)) onDropVoice(e.rawX.toInt(), e.rawY.toInt())
+                            else onDrop(text)
                         }
                     } else onTap()
                     true
@@ -161,6 +164,12 @@ class FloatBubble(
         prefs.edit().putBoolean("right", right).putFloat("ratio", ratio).apply()
         place(p, v.width.takeIf { it > 0 } ?: dp(46))
         try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
+    }
+
+    private fun looksVoice(t: String): Boolean {
+        val s = t.trim().lowercase()
+        if (Regex("^\\d{1,2}:\\d{2}(\\s*/\\s*\\d{1,2}:\\d{2})?$").matches(s)) return true
+        return s.length < 40 && listOf("음성", "보이스", "voice", "audio", "재생", "play", "ボイス", "音声", "语音", "語音").any { s.contains(it) }
     }
 
     private fun textOf(n: AccessibilityNodeInfo): String? =

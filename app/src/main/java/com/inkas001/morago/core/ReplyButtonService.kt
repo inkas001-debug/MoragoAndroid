@@ -173,6 +173,7 @@ class ReplyButtonService : AccessibilityService() {
         TranslationMemory.init(this)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDrop = { t -> startPopupFrom(t) },
+            onDropVoice = { x, y -> startVoiceGrab(x, y) },
             onDismiss = { dismissed = true; manualOn = false; toast("💬 닫음") })
         scope.launch { delay(600); refreshBubble() }
         // 안드로이드 접근성 버튼(네모 버튼)을 누르면 💬 보이기/닫기
@@ -281,6 +282,38 @@ class ReplyButtonService : AccessibilityService() {
             if (p != null && p != "com.android.systemui" && p != packageName) currentPkg = p
             if (!AppSettings.chatHelperOn) AppSettings.updateChatHelperOn(true)
             bubbleTap()
+        }
+    }
+
+    // ---------- 음성 메시지: 💬를 놓으면 재생해서 휴대폰 안의 소리를 받아 적고 번역 ----------
+    private var voiceX = 0; private var voiceY = 0
+    private fun startVoiceGrab(x: Int, y: Int) {
+        if (AppSettings.apiKey(Engine.GEMINI).isBlank()) { toast("음성 메시지는 AI(Gemini) 키가 있어야 받아 적을 수 있습니다"); return }
+        voiceX = x; voiceY = y
+        chatPackage = currentPkg; chatInput = findChatInput()
+        bubble?.hide()
+        toast("🎙 음성 메시지 듣기 · '휴대폰 소리 녹음 허용'에서 [시작]을 눌러 주세요 (전체 화면 선택)")
+        startActivity(android.content.Intent(this, com.inkas001.morago.VoiceGrabActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION))
+    }
+
+    /** 녹음 준비가 되면: 그 음성 메시지 자리를 눌러 재생 */
+    fun tapVoiceMessage() {
+        val path = android.graphics.Path().apply { moveTo(voiceX.toFloat(), voiceY.toFloat()) }
+        val g = android.accessibilityservice.GestureDescription.Builder()
+            .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 60)).build()
+        try { dispatchGesture(g, null, null) } catch (_: Exception) {}
+    }
+
+    /** 다 받았을 때 */
+    fun onVoiceGrabbed(pcm: ByteArray?, error: String?) {
+        scope.launch {
+            if (error != null) { toast(error); updateBubble(); return@launch }
+            if (pcm == null || pcm.size < 16000) { toast("소리를 받지 못했습니다 (이 앱은 소리 가져오기를 막았을 수 있어요)"); updateBubble(); return@launch }
+            toast("🎙 받아 적는 중…")
+            val heard = try { AutoLang.transcribe(pcm, ChatAssist.replyTarget(), ChatAssist.mine()) } catch (e: Exception) { null }
+            if (heard == null || heard.text.isBlank()) { toast("말소리를 알아듣지 못했습니다"); updateBubble(); return@launch }
+            showPopup("🎙 " + heard.text)
         }
     }
 

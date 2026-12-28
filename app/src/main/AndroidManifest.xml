@@ -109,6 +109,18 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- 음성 메시지 듣기 -->
+        <activity
+            android:name=".VoiceGrabActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Morago.Translucent"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="false" />
+        <service
+            android:name=".core.VoiceGrabService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <!-- 내부 소리 통역 (다른 앱 소리 받기 + 자막 창) -->
         <service
             android:name=".core.CaptureService"
