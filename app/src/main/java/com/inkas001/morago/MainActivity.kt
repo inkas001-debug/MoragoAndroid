@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
             p.edit().putString("last", t).apply()
             // Morago 안에서 복사한 글(입력 카드 복사 등)은 묻지 않음
             if (com.inkas001.morago.ui.InterpreterModel.lines.any { it.original == t || it.translated == t }) return
-            clipOffer = t
+            if (false) clipOffer = t   // 복사한 글 배너 없앰
         } catch (_: Exception) {}
     }
 

@@ -143,6 +143,103 @@ object InterpreterModel {
         }
     }
 
+    // ---------- 소리 자동 고르기 (번역 버튼 하나) ----------
+    /** 0 자동 · 1 마이크 · 2 내부 소리 */
+    var sourcePref by mutableStateOf(0)
+    /** 화면에 내부 소리 허용 창을 띄워 달라는 요청 */
+    var requestInternal by mutableStateOf(false)
+    /** 소리 바뀜·마이크 막힘 안내 */
+    var notice by mutableStateOf<String?>(null)
+    var internalDenied = false
+    private var playCb: android.media.AudioManager.AudioPlaybackCallback? = null
+    private var recCb: android.media.AudioManager.AudioRecordingCallback? = null
+    private var switchJob: kotlinx.coroutines.Job? = null
+    private var silenced = false
+
+    /** 지금 다른 앱이 내는 소리: (영상·음악 소리, 통화·음성채팅 소리) */
+    fun otherSound(context: Context): Pair<Boolean, Boolean> {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val cfgs = try { am.activePlaybackConfigurations } catch (e: Exception) { emptyList() }
+        val usages = cfgs.map { it.audioAttributes.usage }
+        val media = !Speaker.busy && usages.any { it == android.media.AudioAttributes.USAGE_MEDIA ||
+            it == android.media.AudioAttributes.USAGE_GAME || it == android.media.AudioAttributes.USAGE_UNKNOWN }
+        val comm = usages.any { it == android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION } ||
+            am.mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+        return media to comm
+    }
+
+    private fun toastMain(msg: String) {
+        val c = appContext ?: return
+        android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(c, msg, android.widget.Toast.LENGTH_LONG).show() }
+    }
+
+    /** 통역 중: 다른 앱 소리가 바뀌면 내부↔마이크 자동 전환, 마이크가 막히면 알림 */
+    private fun watch(context: Context) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        if (playCb == null) {
+            val cb = object : android.media.AudioManager.AudioPlaybackCallback() {
+                override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>?) {
+                    switchJob?.cancel()
+                    switchJob = appScope.launch {
+                        delay(1500)   // 잠깐 바뀐 것은 무시
+                        if (!isRunning || preparing) return@launch
+                        val (media, comm) = otherSound(context)
+                        if (internalMode && sourcePref != 2 && comm && !media) {
+                            switchToMic(context, "음성채팅(통화) 소리로 바뀌어 내부로 받을 수 없어요 · 마이크로 들어요 (소리를 스피커로 틀어 주세요)")
+                        } else if (!internalMode && sourcePref == 0 && media && !comm && !internalDenied) {
+                            notice = "영상 소리가 나와서 내부 소리로 바꿔요"
+                            requestInternal = true
+                        }
+                    }
+                }
+            }
+            am.registerAudioPlaybackCallback(cb, main); playCb = cb
+        }
+        if (recCb == null && Build.VERSION.SDK_INT >= 29) {
+            val cb = object : android.media.AudioManager.AudioRecordingCallback() {
+                override fun onRecordingConfigChanged(configs: MutableList<android.media.AudioRecordingConfiguration>?) {
+                    if (!isRunning) return
+                    val now = configs.orEmpty().any { it.isClientSilenced }
+                    if (now && !silenced) {
+                        silenced = true
+                        notice = "다른 앱(예: 탠덤)이 마이크를 쓰고 있어 소리가 안 들어와요. 그 앱의 마이크를 끄면 다시 들어요"
+                        toastMain(notice!!)
+                    } else if (!now && silenced) {
+                        silenced = false; notice = null
+                        toastMain("다시 듣고 있어요")
+                        // 오래 막혀서 인식기가 멈췄을 수 있으니 다시 켬
+                        appContext?.let { c -> if (isRunning && !internalMode && hearing == null) start(c) }
+                    }
+                }
+            }
+            am.registerAudioRecordingCallback(cb, main); recCb = cb
+        }
+    }
+    private fun unwatch() {
+        val c = appContext ?: return
+        val am = c.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        playCb?.let { try { am.unregisterAudioPlaybackCallback(it) } catch (_: Exception) {} }; playCb = null
+        recCb?.let { try { am.unregisterAudioRecordingCallback(it) } catch (_: Exception) {} }; recCb = null
+        switchJob?.cancel(); silenced = false
+    }
+
+    /** 듣기만 멈춤 (화면의 줄은 그대로) */
+    fun stopHearingOnly() {
+        startJob?.cancel()
+        if (InternalAudio.running) appContext?.let { InternalAudio.stop(it) }
+        hearing?.stop(); hearing = null
+    }
+
+    /** 내부 소리 → 마이크 (줄은 그대로) */
+    fun switchToMic(context: Context, why: String) {
+        if (!isRunning || !internalMode) return
+        stopHearingOnly()
+        internalMode = false
+        notice = why; toastMain(why)
+        start(context)
+    }
+
     /** 내부 소리 통역 시작 (CaptureService 가 소리를 넘겨줌) */
     fun startInternal(context: Context) {
         appContext = context.applicationContext
@@ -151,6 +248,7 @@ object InterpreterModel {
         preparing = true
         engineLabel = "내부 소리 음성인식 준비 중…"
         checkAIOnStart()
+        watch(context)
         val app = context.applicationContext
         val list: List<() -> Hearing> = when (AppSettings.speechEngine) {
             SpeechEngine.VOSK -> listOf({ VoskPcmHearing(app) }, { MlKitPcmHearing() })
@@ -184,6 +282,7 @@ object InterpreterModel {
         preparing = true
         engineLabel = "음성인식 준비 중…"
         checkAIOnStart()
+        watch(context)
         startJob?.cancel()
         startJob = appScope.launch { startFrom(context, candidates(context), 0) }
     }
@@ -223,6 +322,7 @@ object InterpreterModel {
     }
 
     fun stop() {
+        unwatch(); notice = null
         startJob?.cancel()
         if (InternalAudio.running) appContext?.let { InternalAudio.stop(it) }
         hearing?.stop()
@@ -284,7 +384,7 @@ object InterpreterModel {
                     fromId = o.optString("fromId"), toId = o.optString("toId"),
                     final = true, spoken = true, typed = true, replies = replies)
             }
-            lines.addAll(0, loaded)
+            if (loaded.isEmpty()) Unit   // 입력 번역 기능 없앰: 예전 입력 카드는 불러오지 않음
         } catch (_: Exception) {}
     }
     private fun save() {
@@ -726,16 +826,16 @@ object InterpreterModel {
         }
     }
 
-    fun originalText() = lines.filter { it.original.isNotBlank() }.joinToString("\n") { it.original }
+    fun originalText() = lines.filter { it.original.isNotBlank() && !it.typed }.joinToString("\n") { it.original }
     /** 대본처럼: 시간 순서대로 한 줄씩, 원문 아래에 번역 */
     /** 저장·내보내기에 답변 추천을 넣을지 (마지막 선택 기억) */
     var exportWithReplies by mutableStateOf(false)
-    val hasReplies: Boolean get() = lines.any { it.typed && it.replies.isNotEmpty() }
+    val hasReplies: Boolean get() = false   // 입력 번역(추천 답변) 없앰
 
     fun exportText(withReplies: Boolean = exportWithReplies): String {
         val head = "Morago 동시통역 · ${AppSettings.theirLang.name} → ${AppSettings.myLang.name} · " +
             java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.KOREA).format(java.util.Date())
-        val body = lines.filter { it.original.isNotBlank() }.joinToString("\n\n") { l ->
+        val body = lines.filter { it.original.isNotBlank() && !it.typed }.joinToString("\n\n") { l ->
             val t = when {
                 l.noise -> "(뜻 없는 소리로 보고 번역하지 않음)"
                 l.translated.isBlank() || l.translated.startsWith("⚠️") -> "(번역 없음)"
@@ -812,9 +912,17 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
     val projectionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val data = res.data
         if (res.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            // 마이크로 듣던 중이면 줄은 두고 듣기만 바꿈
+            if (m.isRunning && !m.internalMode) m.stopHearingOnly()
+            m.internalMode = true
             InternalAudio.start(context, res.resultCode, data)
             m.startInternal(context)
-        } else toast(context, "내부 소리 듣기를 허용하지 않았습니다")
+        } else {
+            m.internalDenied = true
+            toast(context, "내부 소리 듣기를 허용하지 않았습니다 · 마이크로 들어요")
+            if (!m.isRunning) { m.internalMode = false; withMic { PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { m.start(context) } } }
+            else m.internalMode = false
+        }
     }
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     var askOverlay by remember { mutableStateOf(false) }
@@ -841,6 +949,10 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
             }
         }
     }
+    // 통역 중 영상 소리가 나오면 내부 소리 허용 창 띄우기
+    LaunchedEffect(m.requestInternal) {
+        if (m.requestInternal) { m.requestInternal = false; startInternal(skipAsk = true) }
+    }
     LaunchedEffect(Unit) {
         m.load(context)
         if (!m.isRunning) m.internalMode = false   // 들어올 때는 항상 Ex(외부 소리)로 시작
@@ -849,9 +961,7 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
     LaunchedEffect(com.inkas001.morago.importText) {
         val t = com.inkas001.morago.importText ?: return@LaunchedEffect
         com.inkas001.morago.importText = null
-        if (m.isRunning) m.stop()
-        TypeInput.open = true
-        PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { m.addTyped(t) }
+        if (t.isBlank()) return@LaunchedEffect   // 입력 번역 없앰: 다른 앱에서 가져온 글은 받지 않음
     }
     if (askOverlay) {
         AlertDialog(
@@ -875,15 +985,24 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
     }
     LaunchedEffect(m.isRunning) {
         view.keepScreenOn = m.isRunning
-        if (m.isRunning) { delay(2000); if (m.isRunning) controlsVisible = false } else controlsVisible = true
+        if (!m.isRunning) controlsVisible = true
     }
+    // 통역 중에 버튼 줄이 보이면 잠시 뒤 다시 숨김
+    LaunchedEffect(controlsVisible, m.isRunning) {
+        if (m.isRunning && controlsVisible) { delay(if (m.lines.isEmpty()) 2000 else 3500); if (m.isRunning) controlsVisible = false }
+    }
+    LineTap.onTap = { if (m.isRunning) controlsVisible = !controlsVisible else controlsVisible = true }
 
     fun startStop() {
         if (TypeInput.open) TypeInput.close()
         if (m.isRunning) { m.stop(); return }
         // 새로 시작: 위·아래 화면의 지난 통역을 지우고 시작 (입력 카드는 그대로 보관)
-        m.clear()
-        if (m.internalMode) startInternal()
+        m.clear(); m.internalDenied = false; m.notice = null
+        // 번역 버튼 하나: 다른 앱에서 영상 소리가 나오면 내부 소리, 아니면 마이크 (직접 고른 것이 있으면 그대로)
+        val (media, comm) = m.otherSound(context)
+        val useInternal = when (m.sourcePref) { 1 -> false; 2 -> true; else -> media && !comm }
+        m.internalMode = useInternal
+        if (useInternal) startInternal()
         else withMic { PackManager.ensure(AppSettings.theirLang, AppSettings.myLang) { m.start(context) } }
     }
 
@@ -892,16 +1011,8 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
             .fillMaxSize()
             .background(Color.White)
             .pointerInput(Unit) {
-                detectTapGestures { pos ->
-                    val edge = size.height * 0.16f
-                    val inOriginal = if (size.width > size.height) pos.x < size.width / 2f else pos.y < size.height * 0.47f
-                    when {
-                        // 번역 중이 아닐 때 위(가로: 왼쪽) 칸을 누르면 입력칸 열기
-                        !m.isRunning && !m.selecting && !TypeInput.open && inOriginal && pos.y > 60.dp.toPx() -> TypeInput.open = true
-                        pos.y < edge || pos.y > size.height - edge -> controlsVisible = true
-                        m.isRunning -> controlsVisible = false
-                    }
-                }
+                // 화면 아무 곳(가운데 포함)이나 누르면 숨은 버튼 줄 보이기/숨기기
+                detectTapGestures { if (m.isRunning) controlsVisible = !controlsVisible else controlsVisible = true }
             },
     ) {
         val landscape = maxWidth > maxHeight
@@ -918,13 +1029,13 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
         }
         if (landscape) {
             Row(Modifier.fillMaxSize()) {
-                Pane(original = true, modifier = Modifier.weight(split).fillMaxHeight().background(Color.White), topPad = true)
+                Pane(original = true, modifier = Modifier.weight(split).fillMaxHeight().background(Color.White), topPad = true, landscape = true)
                 Box(Modifier.width(22.dp).fillMaxHeight().then(dividerDrag), contentAlignment = Alignment.Center) {
                     Box(Modifier.width(3.dp).fillMaxHeight().background(
                         Brush.verticalGradient(listOf(Color.Transparent, MColors.purple.copy(alpha = 0.5f), Color.Transparent))))
                     Box(Modifier.size(width = 6.dp, height = 44.dp).clip(RoundedCornerShape(50)).background(MColors.purple.copy(alpha = 0.6f)))
                 }
-                Pane(original = false, modifier = Modifier.weight(1f - split).fillMaxHeight(), topPad = true)
+                Pane(original = false, modifier = Modifier.weight(1f - split).fillMaxHeight(), topPad = true, landscape = true)
             }
         } else {
             Column(Modifier.fillMaxSize()) {
@@ -972,7 +1083,7 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
         }
 
         // 새로 복사한 글: 번역·답변 추천할지 물어봄
-        com.inkas001.morago.clipOffer?.let { clip ->
+        if (false) com.inkas001.morago.clipOffer?.let { clip ->   // 복사한 글 배너 없앰
             if (!m.isRunning && !m.selecting) Row(
                 Modifier.align(Alignment.TopCenter).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 56.dp)
                     .padding(horizontal = 12.dp).widthIn(max = 600.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
@@ -1005,9 +1116,8 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
                     0f to Color.White.copy(alpha = 0f), 0.25f to Color.White, 1f to Color.White))
                 .padding(top = 18.dp).navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 (m.errorMessage ?: Speaker.problem)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
-                // 내부 소리일 때: 자막 창 띄우기 스위치만
-                if (m.internalMode && !m.isRunning) Text("다른 앱 영상 자막은 채팅 도우미 💬를 영상 위에 놓으세요",
-                    fontSize = 11.sp, color = MColors.secondaryText, modifier = Modifier.padding(bottom = 6.dp))
+                m.notice?.let { Text(it, color = Color(0xFFFF9500), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp)) }
                 if (m.isRunning && m.engineLabel.isNotEmpty()) Text(m.engineLabel, color = MColors.secondaryText, fontSize = 11.sp,
                     modifier = Modifier.padding(bottom = 6.dp))
                 // AI 번역이 안 되고 있으면 이유를 계속 보여 줌
@@ -1088,28 +1198,26 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
 }
 
 @Composable
-private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean) {
+private fun Pane(original: Boolean, modifier: Modifier, topPad: Boolean, landscape: Boolean = false) {
     // 위쪽 막대(상태 표시줄 + 언어 막대) 아래부터 글자가 보이게
     val barTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 62.dp
     val top = if (topPad) barTop else 14.dp
-    if (TypeInput.open) {
-        if (original) InputBox(modifier, top) else PreviewBox(modifier, top)
-        return
-    }
-    PaneLines(original, modifier, top)
+    PaneLines(original, modifier, top, landscape)
 }
 
 @Composable
-private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compose.ui.unit.Dp) {
+private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compose.ui.unit.Dp, landscape: Boolean = false) {
     val m = InterpreterModel
     val state = rememberLazyListState()
     // 위 칸: 음성 자막 / 아래 칸: 음성 번역. 입력한 문장 카드는 입력을 열었을 때만 (PreviewBox)
     val ordered = m.lines.filter { !it.typed }
     // 아래(번역) 칸은 새 번역이 맨 위, 이전 번역은 아래로 밀려 내려감
-    val lines = if (original) ordered else ordered.asReversed()
+    // 가로: 왼쪽 원문·오른쪽 번역 모두 최신 줄이 아래 (같은 높이에 나란히)
+    val newestBottom = original || landscape
+    val lines = if (newestBottom) ordered else ordered.asReversed()
     val lastVoiceId = m.lines.lastOrNull { !it.typed }?.id
     LaunchedEffect(ordered.size, ordered.lastOrNull()?.original, ordered.lastOrNull()?.translated) {
-        if (lines.isNotEmpty()) state.animateScrollToItem(if (original) lines.size - 1 else 0)
+        if (lines.isNotEmpty()) state.animateScrollToItem(if (newestBottom) lines.size - 1 else 0)
     }
     Box(modifier) {
         if (lines.isEmpty()) {
@@ -1122,7 +1230,8 @@ private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compo
         LazyColumn(
             state = state,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top, bottom = if (original) 14.dp else 130.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = top,
+                bottom = if (landscape) 40.dp else if (original) 14.dp else 130.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(lines, key = { it.id }) { line ->
@@ -1132,6 +1241,9 @@ private fun PaneLines(original: Boolean, modifier: Modifier, top: androidx.compo
         }
     }
 }
+
+/** 줄을 눌렀을 때 버튼 줄 보이기/숨기기 */
+object LineTap { var onTap: () -> Unit = {} }
 
 /** 선택 모드의 동그라미 */
 @Composable
@@ -1178,15 +1290,16 @@ private fun VoiceLine(line: Line, original: Boolean, current: Boolean) {
     val speaking = Speaker.speakingId == line.id
     val prefix = if (!original && line.skipped) "⏭ " else if (!original && line.aiLate) "✨ " else ""
     val needsPack = !original && line.translated.startsWith("⚠️")
-    Box {
+    Box(if (current) Modifier.padding(top = 6.dp, bottom = 24.dp) else Modifier) {   // 지금 줄 아래는 한 줄 띄움
         Row(
-            Modifier.fillMaxWidth().combinedClickable(
+            Modifier.fillMaxWidth()
+                .then(if (current) Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFFEFE7FF)).padding(horizontal = 10.dp, vertical = 8.dp) else Modifier)
+                .combinedClickable(
                 onClick = {
                     when {
                         m.selecting -> if (line.id in m.selected) m.selected.remove(line.id) else m.selected.add(line.id)
                         needsPack -> m.retry(line)
-                        // 멈춘 상태에서 위 칸을 누르면 입력칸 열기
-                        original && !m.isRunning -> TypeInput.open = true
+                        else -> LineTap.onTap()
                     }
                 },
                 onLongClick = { if (!m.selecting) menu = true },
@@ -1196,14 +1309,15 @@ private fun VoiceLine(line: Line, original: Boolean, current: Boolean) {
             if (m.selecting) SelectMark(line.id)
             Text(
                 prefix + text,
-                fontSize = if (current) 19.sp else 14.sp,
-                fontWeight = if (current) FontWeight.Medium else FontWeight.Normal,
+                // 지금 줄: 원문·번역 같은 크기로 크게·굵게
+                fontSize = if (current) 21.sp else 14.sp,
+                fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
                 color = when {
                     speaking -> MColors.blue
                     current -> Color(0xFF1C1C1E)
                     else -> MColors.secondaryText
                 },
-                lineHeight = if (current) 26.sp else 20.sp,
+                lineHeight = if (current) 29.sp else 20.sp,
             )
         }
         LineMenu(line, menu) { menu = false }
@@ -1350,21 +1464,20 @@ private fun Bubble(text: String, color: Color, tailLeft: Boolean, modifier: Modi
 @Composable
 private fun SourceToggle() {
     val m = InterpreterModel
-    Row(Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(50)).background(Color(0xFFEFEFF4)).padding(2.dp)) {
-        listOf(false to "Ex", true to "In").forEach { (internal, label) ->
-            val sel = m.internalMode == internal
-            val fg = if (sel) Color.White else Color(0xFF3A3A3C)
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
-                    .clickable(enabled = !m.isRunning) { m.internalMode = internal }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg)
-                EarIcon(internal, fg, 15, Modifier.padding(start = 2.dp))
+    val context = LocalContext.current
+    // 통역 중: 지금 듣는 곳 (눌러서 바꾸기) / 멈춤: 자동 · 마이크 · 내부 중 고르기
+    val label = if (m.isRunning) (if (m.internalMode) "🎧 내부" else "🎤 마이크")
+        else when (m.sourcePref) { 1 -> "🎤 마이크"; 2 -> "🎧 내부"; else -> "자동" }
+    Box(
+        Modifier.padding(horizontal = 4.dp).clip(RoundedCornerShape(50)).background(Color(0xFFEFEFF4))
+            .clickable {
+                if (m.isRunning) {
+                    if (m.internalMode) { m.sourcePref = 1; m.switchToMic(context, "마이크로 들어요") }
+                    else { m.sourcePref = 2; m.internalDenied = false; m.requestInternal = true }
+                } else m.sourcePref = (m.sourcePref + 1) % 3
             }
-        }
-    }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) { Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3A3A3C)) }
 }
 
 // MARK: - 입력칸 (번역 중이 아닐 때 위 칸을 누르면: 키보드 · 말로 입력 · 붙여넣기 · 글자 찍기)
