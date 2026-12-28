@@ -43,7 +43,9 @@ object ChatAssist {
             "natural, idiomatic and concise, tone: ${toneText()}. Keep the meaning; do not add facts. " +
             "Match the other person's style (formality, emoji) from their recent messages when it fits."
         s += if (variants)
-            " Return ONLY JSON: {\"options\":[{\"text\":\"...\",\"style\":\"friendly|polite|short\",\"meaning\":\"back-translation in ${my.englishName}\"}]} " +
+            " Write how local people really text in ${target.englishName}-speaking countries today: everyday chat wording, " +
+                "common casual phrases and fillers, natural sentence endings, emoji only if locals would use them. Avoid textbook or literal translation. " +
+                "Return ONLY JSON: {\"options\":[{\"text\":\"...\",\"style\":\"short label in ${my.englishName}, e.g. 친구처럼 / 정중하게 / 짧게\",\"meaning\":\"back-translation in ${my.englishName}\"}]} " +
                 "with exactly 3 different options; put the most natural first."
         else " Output only the reply text, nothing else."
         val r = synchronized(recent) { recent.toList() }

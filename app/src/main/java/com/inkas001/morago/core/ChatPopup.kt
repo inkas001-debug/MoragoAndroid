@@ -38,6 +38,17 @@ class ChatPopup(
     val isShowing get() = root != null
 
     private val prefs get() = ctx.getSharedPreferences("bubble", 0)
+    /** 글자 크기 배율 (가−/가+) */
+    private var fontScale: Float
+        get() = prefs.getFloat("popupFont", 0.85f)
+        set(v) { prefs.edit().putFloat("popupFont", v).apply() }
+    private fun scaleTexts(v: View, ratio: Float) {
+        if (v is TextView) v.setTextSize(TypedValue.COMPLEX_UNIT_PX, v.textSize * ratio)
+        if (v is ViewGroup) for (i in 0 until v.childCount) scaleTexts(v.getChildAt(i), ratio)
+    }
+    private fun hideKeyboard(v: View) {
+        (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+    }
     private fun screenH(): Int = try {
         if (android.os.Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.height() else ctx.resources.displayMetrics.heightPixels
     } catch (_: Exception) { ctx.resources.displayMetrics.heightPixels }
@@ -53,8 +64,8 @@ class ChatPopup(
      */
     private fun present(card: LinearLayout, focusable: Boolean, edit: EditText? = null) {
         // 크기는 기억해 둔 값 (오른쪽 아래 ◢를 끌어서 바꿈)
-        var maxH = prefs.getInt("popupH", (screenH() * 0.6f).toInt()).coerceIn(dp(160), screenH() - dp(60))
-        val width = prefs.getInt("popupW", minOf(screenW() - dp(24), dp(560))).coerceIn(dp(240), screenW())
+        var maxH = prefs.getInt("popupH2", (screenH() * 0.45f).toInt()).coerceIn(dp(140), screenH() - dp(60))
+        val width = prefs.getInt("popupW2", minOf((screenW() * 0.85f).toInt(), dp(480))).coerceIn(dp(220), screenW())
         val frame = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(Color.WHITE, 20); elevation = dp(12).toFloat()
@@ -68,21 +79,34 @@ class ChatPopup(
             text = "✕"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             setOnClickListener { close() }
         }, FrameLayout.LayoutParams(dp(36), dp(28), Gravity.END))
+        val fontRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        fun fontBtn(label: String, step: Float) = TextView(ctx).apply {
+            text = label; gravity = Gravity.CENTER; setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = rounded(Color.parseColor("#F2F2F7"), 8)
+            setOnClickListener {
+                val old = fontScale; val nw = (old + step).coerceIn(0.6f, 1.5f)
+                if (nw != old) { fontScale = nw; scaleTexts(card, nw / old) }
+            }
+        }
+        fontRow.addView(fontBtn("가−", -0.1f), LinearLayout.LayoutParams(dp(40), dp(26)))
+        fontRow.addView(fontBtn("가+", 0.1f), LinearLayout.LayoutParams(dp(40), dp(26)).apply { leftMargin = dp(6) })
+        handle.addView(fontRow, FrameLayout.LayoutParams(-2, dp(28), Gravity.START))
         frame.addView(handle)
         val scroll = object : ScrollView(ctx) {
             override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
         }
         card.background = null
-        card.setPadding(dp(18), 0, dp(18), dp(4))
+        card.setPadding(dp(14), 0, dp(14), dp(4))
+        scaleTexts(card, fontScale)
         scroll.addView(card)
         frame.addView(scroll)
         // 오른쪽 아래 크기 조절 손잡이
         val resize = TextView(ctx).apply {
             text = "◢"; gravity = Gravity.END or Gravity.BOTTOM
-            setTextColor(Color.parseColor("#B8A2F0")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            setPadding(dp(8), 0, dp(8), dp(4))
+            setTextColor(Color.parseColor("#8E44EC")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+            setPadding(dp(8), 0, dp(10), dp(4))
         }
-        frame.addView(resize, LinearLayout.LayoutParams(dp(48), dp(32)).apply { gravity = Gravity.END })
+        frame.addView(resize, LinearLayout.LayoutParams(dp(64), dp(44)).apply { gravity = Gravity.END })
 
         var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         if (!focusable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -116,14 +140,14 @@ class ChatPopup(
             when (e.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startW = lp.width; startH = maxH; true }
                 android.view.MotionEvent.ACTION_MOVE -> {
-                    lp.width = (startW + (e.rawX - downX).toInt()).coerceIn(dp(240), screenW() - lp.x.coerceAtLeast(0))
-                    maxH = (startH + (e.rawY - downY).toInt()).coerceIn(dp(160), screenH() - lp.y - dp(40))
+                    lp.width = (startW + (e.rawX - downX).toInt()).coerceIn(dp(220), screenW() - lp.x.coerceAtLeast(0))
+                    maxH = (startH + (e.rawY - downY).toInt()).coerceIn(dp(140), screenH() - lp.y - dp(40))
                     scroll.requestLayout()
                     try { wm.updateViewLayout(frame, lp) } catch (_: Exception) {}
                     true
                 }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    prefs.edit().putInt("popupW", lp.width).putInt("popupH", maxH).apply(); true
+                    prefs.edit().putInt("popupW2", lp.width).putInt("popupH2", maxH).apply(); true
                 }
                 else -> false
             }
@@ -249,14 +273,15 @@ class ChatPopup(
             addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(TextView(ctx).apply { this.text = "넣기"; setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); setPadding(dp(10), 0, dp(6), 0) })
             setOnClickListener { onClick() }
+            scaleTexts(this, fontScale)
         }
 
         var auto = false
         var onLangChanged: () -> Unit = {}
         fun load() {
             fromBtn.text = "${from.name} ▾" + if (auto) "  (자동)" else ""
-            sendBtn.text = "${from.name}로 넣기"
-            if (replyOnly) { trans.text = "${to.name}로 쓰면 ${from.name}로 번역해서 채팅 입력칸에 넣어요"; trans.textSize = 14f; return }
+            sendBtn.text = "현지 말로 바꾸기"
+            if (replyOnly) { trans.text = "${to.name}로 쓰고 [현지 말로 바꾸기]를 누르면 현지 ${from.name} 말투로 골라 넣을 수 있어요"; trans.textSize = 14f * fontScale; return }
             trans.text = "번역 중…"; repLabel.text = ""; list.removeAllViews(); translated = null
             job?.cancel()
             job = scope.launch {
@@ -294,12 +319,12 @@ class ChatPopup(
             optJob?.cancel()
             if (src.isBlank()) { optLabel.text = ""; optList.removeAllViews(); return }
             optJob = scope.launch {
-                delay(900)   // 입력을 잠깐 멈추면 만들기
-                optLabel.text = "✍️ ${from.name} 번역 추천 만드는 중…"
+                optLabel.text = "✍️ 현지 말투로 만드는 중…"; sendBtn.isEnabled = false
                 val opts = try { ChatAssist.replyOptions(src, from) } catch (e: Exception) { emptyList() }
                 if (!isActive) return@launch
+                sendBtn.isEnabled = true
                 optList.removeAllViews()
-                optLabel.text = if (opts.isEmpty()) "번역 추천을 만들지 못했습니다" else "✍️ ${from.name} 번역 추천 · 누르면 채팅 입력칸에 들어가요"
+                optLabel.text = if (opts.isEmpty()) "만들지 못했습니다 (인터넷·AI 확인)" else "✍️ 현지 ${from.name} 말투 · 골라서 누르면 채팅 입력칸에 들어가요"
                 opts.forEach { o ->
                     optList.addView(row(o.text, listOf(o.style, o.meaning).filter { it.isNotBlank() }.joinToString(" · ")) {
                         ChatAssist.remember(src, o.text); insert(o.text)
@@ -307,20 +332,13 @@ class ChatPopup(
                 }
             }.also { extraJobs.add(it) }
         }
-        onLangChanged = { suggestFor(edit.text.toString().trim()) }
-        edit.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) { suggestFor(s?.toString()?.trim().orEmpty()) }
-        })
+        onLangChanged = { if (optList.childCount > 0) suggestFor(edit.text.toString().trim()) }
+
         sendBtn.setOnClickListener {
-            val src = edit.text.toString().trim(); if (src.isEmpty()) return@setOnClickListener
-            sendBtn.text = "…"
-            scope.launch {
-                val out = try { ChatAssist.translateReply(src, from) } catch (e: Exception) { null }
-                sendBtn.text = "${from.name}로 넣기"
-                if (out.isNullOrBlank()) Toast.makeText(ctx, "번역하지 못했습니다", Toast.LENGTH_SHORT).show() else insert(out)
-            }
+            val src = edit.text.toString().trim()
+            if (src.isEmpty()) { Toast.makeText(ctx, "먼저 ${to.name}로 답장을 써 주세요", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+            hideKeyboard(edit)
+            suggestFor(src)
         }
 
         present(card, focusable = true, edit = edit)
