@@ -35,7 +35,7 @@ class ChatPopup(
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
     private fun rounded(color: Int, r: Int) = GradientDrawable().apply { cornerRadius = dp(r).toFloat(); setColor(color) }
 
-    val isShowing get() = root != null
+    val isShowing get() = root != null || small != null
 
     private val prefs get() = ctx.getSharedPreferences("bubble", 0)
     /** 글자 크기 배율 (가−/가+) */
@@ -62,10 +62,13 @@ class ChatPopup(
      * - 위쪽 손잡이(━)를 끌어서 위아래로 옮김, 위치 기억
      * - 입력칸을 누르면 키보드에 가리지 않게 화면 위쪽으로 올라감
      */
-    private fun present(card: LinearLayout, focusable: Boolean, edit: EditText? = null) {
-        // 크기는 기억해 둔 값 (오른쪽 아래 ◢를 끌어서 바꿈)
-        var maxH = prefs.getInt("popupH2", (screenH() * 0.45f).toInt()).coerceIn(dp(140), screenH() - dp(60))
-        val width = prefs.getInt("popupW2", minOf((screenW() * 0.85f).toInt(), dp(480))).coerceIn(dp(220), screenW())
+    private var curScroll: ScrollView? = null
+
+    private fun present(card: LinearLayout, focusable: Boolean, edit: EditText? = null,
+                        key: String = "", topBar: View? = null, onX: (() -> Unit)? = null) {
+        // 크기·위치는 모드별로 기억 (오른쪽 아래 ◢를 끌어서 바꿈)
+        var maxH = prefs.getInt("popupH2$key", (screenH() * 0.45f).toInt()).coerceIn(dp(140), screenH() - dp(60))
+        val width = prefs.getInt("popupW2$key", minOf((screenW() * 0.85f).toInt(), dp(480))).coerceIn(dp(220), screenW())
         val frame = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(Color.WHITE, 20); elevation = dp(12).toFloat()
@@ -77,7 +80,7 @@ class ChatPopup(
         }, FrameLayout.LayoutParams(-1, dp(28)))
         handle.addView(TextView(ctx).apply {
             text = "✕"; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setOnClickListener { close() }
+            setOnClickListener { (onX ?: { userClose() }).invoke() }
         }, FrameLayout.LayoutParams(dp(36), dp(28), Gravity.END))
         val fontRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         fun fontBtn(label: String, step: Float) = TextView(ctx).apply {
@@ -85,13 +88,14 @@ class ChatPopup(
             background = rounded(Color.parseColor("#F2F2F7"), 8)
             setOnClickListener {
                 val old = fontScale; val nw = (old + step).coerceIn(0.6f, 1.5f)
-                if (nw != old) { fontScale = nw; scaleTexts(card, nw / old) }
+                if (nw != old) { fontScale = nw; scaleTexts(card, nw / old); topBar?.let { t -> scaleTexts(t, nw / old) } }
             }
         }
         fontRow.addView(fontBtn("가−", -0.1f), LinearLayout.LayoutParams(dp(40), dp(26)))
         fontRow.addView(fontBtn("가+", 0.1f), LinearLayout.LayoutParams(dp(40), dp(26)).apply { leftMargin = dp(6) })
         handle.addView(fontRow, FrameLayout.LayoutParams(-2, dp(28), Gravity.START))
         frame.addView(handle)
+        topBar?.let { scaleTexts(it, fontScale); frame.addView(it) }
         val scroll = object : ScrollView(ctx) {
             override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
         }
@@ -99,6 +103,7 @@ class ChatPopup(
         card.setPadding(dp(14), 0, dp(14), dp(4))
         scaleTexts(card, fontScale)
         scroll.addView(card)
+        curScroll = scroll
         scroll.isVerticalScrollBarEnabled = false
         // 오른쪽 세로 스크롤 막대 (끌거나 눌러서 이동)
         val body = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
@@ -145,8 +150,8 @@ class ChatPopup(
         val lp = WindowManager.LayoutParams(width, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, flags, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = prefs.getInt("popupX", (screenW() - width) / 2).coerceIn(0, (screenW() - dp(120)).coerceAtLeast(0))
-            y = prefs.getInt("popupY", dp(60)).coerceIn(dp(24), (screenH() - dp(200)).coerceAtLeast(dp(24)))
+            x = prefs.getInt("popupX$key", (screenW() - width) / 2).coerceIn(0, (screenW() - dp(120)).coerceAtLeast(0))
+            y = prefs.getInt("popupY$key", dp(60)).coerceIn(dp(24), (screenH() - dp(200)).coerceAtLeast(dp(24)))
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
         }
         fun moveTo(x: Int, y: Int) {
@@ -161,7 +166,7 @@ class ChatPopup(
                 android.view.MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = lp.x; startY = lp.y; true }
                 android.view.MotionEvent.ACTION_MOVE -> { moveTo(startX + (e.rawX - downX).toInt(), startY + (e.rawY - downY).toInt()); true }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    prefs.edit().putInt("popupX", lp.x).putInt("popupY", lp.y).apply(); true
+                    prefs.edit().putInt("popupX$key", lp.x).putInt("popupY$key", lp.y).apply(); true
                 }
                 else -> false
             }
@@ -179,7 +184,7 @@ class ChatPopup(
                     true
                 }
                 android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                    prefs.edit().putInt("popupW2", lp.width).putInt("popupH2", maxH).apply(); true
+                    prefs.edit().putInt("popupW2$key", lp.width).putInt("popupH2$key", maxH).apply(); true
                 }
                 else -> false
             }
@@ -190,21 +195,59 @@ class ChatPopup(
         catch (e: Exception) { Toast.makeText(ctx, "팝업을 띄우지 못했습니다", Toast.LENGTH_SHORT).show() }
     }
 
+    /** 지금 창 종류 */
+    enum class Mode { NONE, PICKER, TEXT, SUBS, SUBS_SMALL }
+    var mode = Mode.NONE; private set
+    /** 글 모드를 자막에서 열었으면 ✕·돌아가기로 자막으로 */
+    private var backToSubs = false
+    /** 자막 작게 보기를 누를 때 💬로 크게 돌아오기 위해 (서비스에 알림) */
+    var onSubsSmall: ((Boolean) -> Unit)? = null
+    private var small: View? = null
+
+    /** 사용자가 ✕·닫기를 눌렀을 때 */
+    fun userClose() {
+        if (mode == Mode.TEXT && backToSubs && (LiveSubs.running || LiveSubs.lines.isNotEmpty())) { showSubs(); return }
+        if (mode == Mode.SUBS || mode == Mode.SUBS_SMALL) LiveSubs.stop(ctx)
+        close()
+    }
+
+    /** 창만 바꿀 때 (닫힘 알림 없이) */
+    private fun swap() {
+        job?.cancel(); extraJobs.forEach { it.cancel() }; extraJobs.clear()
+        LiveSubs.listener = null
+        root?.let { v -> hideKeyboard(v); try { wm.removeView(v) } catch (_: Exception) {} }
+        small?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+        root = null; small = null; curScroll = null
+        if (mode == Mode.SUBS_SMALL) onSubsSmall?.invoke(false)
+        mode = Mode.NONE
+    }
+
     fun close() {
+        val wasAny = root != null || small != null
+        LiveSubs.listener = null
+        small?.let { try { wm.removeView(it) } catch (_: Exception) {} }; small = null
+        if (mode == Mode.SUBS_SMALL) onSubsSmall?.invoke(false)
+        mode = Mode.NONE; backToSubs = false
         job?.cancel(); extraJobs.forEach { it.cancel() }; extraJobs.clear()
         root?.let { v ->
             (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
             try { wm.removeView(v) } catch (_: Exception) {}
         }
-        val was = root != null
         root = null
-        if (was) onClosed?.invoke()
+        if (wasAny) onClosed?.invoke()
     }
 
     /** 💬 누르기: 화면의 최근 메시지 목록에서 고르기 (복사한 글도 맨 위에) */
-    fun showPicker(messages: List<String>, clip: String?, onPick: (String) -> Unit) {
-        close()
+    fun showPicker(messages: List<String>, clip: String?, onPick: (String) -> Unit, onSubs: (() -> Unit)? = null) {
+        swap()
         val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; isClickable = true }
+        // 영상 자막 켜기 (자막이 켜져 있으면 보기)
+        if (onSubs != null) card.addView(TextView(ctx).apply {
+            text = if (LiveSubs.running) "📺 영상 자막 보기" else "📺 영상 자막 켜기 (틱톡·쇼츠·X 소리 번역)"
+            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            background = rounded(purple, 12); setPadding(dp(12), dp(10), dp(12), dp(10))
+            setOnClickListener { if (LiveSubs.running) showSubs() else { close(); onSubs() } }
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         card.addView(TextView(ctx).apply {
             text = "번역할 메시지를 고르세요"; setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); setPadding(0, 0, 0, dp(6))
         })
@@ -233,15 +276,24 @@ class ChatPopup(
             setOnClickListener { close() }
         })
         present(card, focusable = false)
+        mode = Mode.PICKER
     }
 
-    fun show(text: String) {
-        close()
+    fun show(text: String, fromSubs: Boolean = false) {
+        val back = fromSubs || mode == Mode.SUBS || mode == Mode.SUBS_SMALL || (backToSubs && mode == Mode.TEXT)
+        swap()
+        backToSubs = back
         val replyOnly = text.isBlank()
         var from = ChatAssist.replyTarget()     // 왼쪽 = 상대 언어
         val to = ChatAssist.mine()              // 오른쪽 = 한국어
 
         val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; isClickable = true }
+        if (backToSubs) card.addView(TextView(ctx).apply {
+            this.text = "📺 자막으로 돌아가기" + if (LiveSubs.running) " (계속 받아 적는 중)" else ""
+            setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = rounded(purple, 10); setPadding(dp(12), dp(7), dp(12), dp(7))
+            setOnClickListener { showSubs() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
 
         // 언어: 왼쪽을 누르면 바꾸기
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -292,7 +344,7 @@ class ChatPopup(
             setOnClickListener { click() }
         }
         var translated: String? = null
-        bottom.addView(textBtn("닫기", Color.parseColor("#8E8E93")) { close() })
+        bottom.addView(textBtn("닫기", Color.parseColor("#8E8E93")) { userClose() })
         bottom.addView(textBtn("번역 넣기", purple) { translated?.let { insert(it) } })
         card.addView(bottom)
 
@@ -375,6 +427,7 @@ class ChatPopup(
 
         present(card, focusable = true, edit = edit)
         if (root == null) return
+        mode = Mode.TEXT
         if (replyOnly) { load(); return }
         // 글자의 언어를 먼저 알아내서 왼쪽 언어로 (답장도 그 언어로)
         fromBtn.text = "언어 확인 중…"; trans.text = "언어 확인 중…"
@@ -388,7 +441,134 @@ class ChatPopup(
 
     private fun insert(t: String) {
         (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Morago", t))
+        val subs = backToSubs && LiveSubs.running
         close()
         onInsert(t)
+        // 자막을 보다가 넣었으면 작은 자막으로 돌아감
+        if (subs) scope.launch { delay(900); if (!isShowing) showSubs(smallView = true) }
+    }
+
+    // ================= 자막 모드 =================
+
+    /** 줄 하나 (원문 작게·회색 + 번역 굵게) */
+    private fun subRow(s: LiveSubs.Sub, onTap: (() -> Unit)?) = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(6), dp(4), dp(6))
+        addView(TextView(ctx).apply { text = s.text; setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f) })
+        addView(TextView(ctx).apply {
+            text = s.tr; setTextColor(Color.parseColor("#1C1C1E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        if (onTap != null) setOnClickListener { onTap() }
+    }
+
+    /** 자막 크게 보기 (지금 창 안에서) */
+    fun showSubs(smallView: Boolean = false) {
+        if (smallView) { showSubsSmall(); return }
+        swap()
+        // 위쪽 상태줄 (스크롤되지 않음)
+        val bar = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(10), dp(4)) }
+        val status = TextView(ctx).apply { setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f) }
+        bar.addView(status, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        fun chip(label: String, click: (TextView) -> Unit) = TextView(ctx).apply {
+            text = label; gravity = Gravity.CENTER; setTextColor(Color.parseColor("#1C1C1E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            background = rounded(Color.parseColor("#F2F2F7"), 8); setPadding(dp(9), dp(5), dp(9), dp(5))
+            setOnClickListener { click(this) }
+        }
+        val langChip = chip("") { v ->
+            val pm = PopupMenu(ctx, v)
+            pm.menu.add(0, -1, 0, "자동")
+            Lang.all.forEachIndexed { i, l -> pm.menu.add(0, i, i + 1, l.name) }
+            pm.setOnMenuItemClickListener { item -> LiveSubs.fixed = if (item.itemId < 0) null else Lang.all[item.itemId]; LiveSubs.listener?.invoke(); true }
+            pm.show()
+        }
+        val pauseChip = chip("⏸") { v -> LiveSubs.paused = !LiveSubs.paused; v.text = if (LiveSubs.paused) "▶" else "⏸"; LiveSubs.listener?.invoke() }
+        val stopChip = chip("⏹") { LiveSubs.stop(ctx) }
+        val smallChip = chip("작게") { showSubsSmall() }
+        listOf(langChip, pauseChip, stopChip, smallChip).forEach {
+            bar.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(5) })
+        }
+
+        val card = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; isClickable = true }
+        val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(list)
+        val empty = TextView(ctx).apply {
+            text = "영상 소리를 기다리는 중… 말소리가 나오면 여기에 자막이 생겨요.
+줄을 누르면 그 문장에 답글을 쓸 수 있어요."
+            setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); setPadding(dp(4), dp(10), dp(4), dp(10))
+        }
+        card.addView(empty)
+        card.addView(TextView(ctx).apply {
+            text = "✏️ 한국어로 댓글 쓰기 → 현지 말로"; setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(4), dp(12), dp(4), dp(4))
+            setOnClickListener { show("", fromSubs = true) }
+        })
+        present(card, focusable = false, key = "S", topBar = bar)
+        if (root == null) return
+        mode = Mode.SUBS
+        var shown = 0
+        fun refresh() {
+            val lang = LiveSubs.fixed?.name ?: ("자동" + (LiveSubs.detected?.let { "(${it.name})" } ?: ""))
+            langChip.text = "🌐 $lang ▾"
+            status.text = (if (LiveSubs.running) "📺 " else "⏹ ") + LiveSubs.status
+            pauseChip.visibility = if (LiveSubs.running) View.VISIBLE else View.GONE
+            stopChip.visibility = pauseChip.visibility
+            val sc = curScroll
+            val atBottom = sc == null || sc.scrollY + sc.height >= card.height - dp(40)
+            val all = LiveSubs.lines
+            if (all.size < shown) { list.removeAllViews(); shown = 0 }
+            while (shown < all.size) {
+                val s = all[shown]
+                val row = subRow(s) { show(s.text, fromSubs = true) }
+                scaleTexts(row, fontScale)
+                list.addView(row); shown++
+            }
+            empty.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
+            // 맨 아래를 보고 있었으면 새 줄을 따라감 (위로 올려 보면 멈춤)
+            if (atBottom) sc?.post { sc.fullScroll(View.FOCUS_DOWN) }
+        }
+        LiveSubs.listener = { refresh() }
+        refresh()
+    }
+
+    /** 자막 작게: 최근 2줄만, 손가락이 통과 → 영상을 넘길 수 있음. 💬를 누르면 크게 */
+    private fun showSubsSmall() {
+        swap()
+        val key = "S"
+        val w = prefs.getInt("popupW2$key", minOf((screenW() * 0.85f).toInt(), dp(480))).coerceIn(dp(220), screenW())
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(Color.parseColor("#B3000000"), 14)
+        }
+        val lp = WindowManager.LayoutParams(w, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = prefs.getInt("popupX$key", (screenW() - w) / 2).coerceIn(0, (screenW() - dp(120)).coerceAtLeast(0))
+            y = prefs.getInt("popupY$key", dp(60)).coerceIn(dp(24), (screenH() - dp(120)).coerceAtLeast(dp(24)))
+        }
+        fun refresh() {
+            box.removeAllViews()
+            val last = LiveSubs.lines.takeLast(2)
+            if (last.isEmpty()) box.addView(TextView(ctx).apply {
+                text = if (LiveSubs.running) "📺 ${LiveSubs.status}" else "⏹ ${LiveSubs.status}"
+                setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(13) * fontScale)
+            })
+            last.forEach { s ->
+                box.addView(TextView(ctx).apply { text = s.text; setTextColor(Color.parseColor("#DDDDDD")); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(13) * fontScale) })
+                box.addView(TextView(ctx).apply {
+                    text = s.tr; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(16) * fontScale)
+                    setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 0, 0, dp(4))
+                })
+            }
+            if (!LiveSubs.running && LiveSubs.lines.isNotEmpty()) box.addView(TextView(ctx).apply {
+                text = "⏹ 자막 꺼짐"; setTextColor(Color.parseColor("#FFB4B4")); setTextSize(TypedValue.COMPLEX_UNIT_PX, dp(12) * fontScale)
+            })
+        }
+        try { wm.addView(box, lp); small = box } catch (e: Exception) { return }
+        mode = Mode.SUBS_SMALL
+        onSubsSmall?.invoke(true)
+        LiveSubs.listener = { refresh() }
+        refresh()
     }
 }

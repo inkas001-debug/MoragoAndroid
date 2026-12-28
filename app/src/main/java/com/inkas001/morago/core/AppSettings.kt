@@ -82,7 +82,7 @@ object AppSettings {
         loadMore()
         setupDone = prefs.getBoolean("setupDone", false)
         ttsEngine = prefs.getString("ttsEngine", null)
-        floatingWindow = prefs.getBoolean("floatingWindow", false)
+        floatingWindow = false   // 다른 앱 위 자막 창 기능 없앰
     }
 
     private inline fun <reified T : Enum<T>> enumValue(name: String?, fallback: T): T =

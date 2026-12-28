@@ -822,7 +822,7 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
         if (Build.VERSION.SDK_INT < 29) { toast(context, "내부 소리 통역은 안드로이드 10 이상에서 됩니다"); return }
         // 화면 분할이 아니면 유튜브로 가는 순간 화면이 가려지므로 자막 창을 쓸지 물어봄
         val split = (context as? android.app.Activity)?.isInMultiWindowMode == true
-        if (!skipAsk && !split && !AppSettings.floatingWindow) { askOverlay = true; return }
+
         if (AppSettings.floatingWindow && !Settings.canDrawOverlays(context)) {
             toast(context, "'다른 앱 위에 표시'를 허용한 뒤 다시 눌러 주세요")
             context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
@@ -1006,14 +1006,8 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
                 .padding(top = 18.dp).navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 (m.errorMessage ?: Speaker.problem)?.let { Text(it, color = Color.Red, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
                 // 내부 소리일 때: 자막 창 띄우기 스위치만
-                if (m.internalMode && !m.isRunning) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)
-                        .clip(RoundedCornerShape(50)).background(Color(0xFFF2F2F2)).padding(start = 14.dp, end = 4.dp)) {
-                        Text("자막 창 띄우기", fontSize = 12.sp, color = Color(0xFF3A3A3C))
-                        Switch(checked = AppSettings.floatingWindow, onCheckedChange = { AppSettings.updateFloatingWindow(it) },
-                            modifier = Modifier.padding(start = 2.dp).scale(0.75f))
-                    }
-                }
+                if (m.internalMode && !m.isRunning) Text("다른 앱 영상 자막은 채팅 도우미 💬를 영상 위에 놓으세요",
+                    fontSize = 11.sp, color = MColors.secondaryText, modifier = Modifier.padding(bottom = 6.dp))
                 if (m.isRunning && m.engineLabel.isNotEmpty()) Text(m.engineLabel, color = MColors.secondaryText, fontSize = 11.sp,
                     modifier = Modifier.padding(bottom = 6.dp))
                 // AI 번역이 안 되고 있으면 이유를 계속 보여 줌

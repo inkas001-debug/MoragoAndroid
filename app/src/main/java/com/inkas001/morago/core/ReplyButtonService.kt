@@ -81,12 +81,20 @@ class ReplyButtonService : AccessibilityService() {
     } catch (e: Exception) { null }
 
     /** 채팅 도우미를 껐을 때 떠 있는 것 모두 닫기 */
-    fun stopAll() { popup?.close(); hideAll(); bubble?.hide() }
+    fun stopAll() { LiveSubs.stop(this); popup?.close(); hideAll(); bubble?.hide() }
+
+    private fun makePopup(): ChatPopup? {
+        popup?.let { return it }
+        val p = ChatPopup(this, wm ?: return null, scope) { t -> insertNow(t) }
+        p.onSubsSmall = { _ -> updateBubble() }
+        popup = p
+        return p
+    }
 
     /** 채팅 앱 위에 번역 팝업 (앱을 바꾸지 않음) */
     fun showPopup(text: String) {
         if (chatInput == null) chatInput = findChatInput()
-        val p = popup ?: ChatPopup(this, wm ?: return, scope) { t -> insertNow(t) }.also { popup = it }
+        val p = makePopup() ?: return
         p.onClosed = { updateBubble() }
         hideButton()
         bubble?.hide()
@@ -174,6 +182,8 @@ class ReplyButtonService : AccessibilityService() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDrop = { t -> startPopupFrom(t) },
             onDropVoice = { x, y -> startVoiceGrab(x, y) },
+            onDropVideo = { startSubs() },
+            onDropNothing = { toast("여기서는 번역할 글·음성·영상을 찾지 못했어요") },
             onDismiss = { dismissed = true; manualOn = false; toast("💬 닫음") })
         scope.launch { delay(600); refreshBubble() }
         // 안드로이드 접근성 버튼(네모 버튼)을 누르면 💬 보이기/닫기
@@ -226,7 +236,10 @@ class ReplyButtonService : AccessibilityService() {
     fun updateBubble(pkg: String? = currentPkg) {
         val b = bubble ?: return
         val inMorago = moragoActive()
-        val show = forced || (manualOn && AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago) ||
+        val subsSmall = popup?.mode == ChatPopup.Mode.SUBS_SMALL
+        bubble?.setIcon(if (LiveSubs.running) "📺" else "💬")
+        val show = forced || (subsSmall && !inMorago) ||
+            (manualOn && AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago) ||
             (!dismissed && AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago && !liveNow() &&
             pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
                 0 -> false
@@ -321,19 +334,43 @@ class ReplyButtonService : AccessibilityService() {
     private var manualOn = false
     private fun toggleByButton() {
         if (!AppSettings.chatHelperOn) AppSettings.updateChatHelperOn(true)
-        if (popup?.isShowing == true) { popup?.close(); manualOn = false; updateBubble(); return }
+        if (popup?.isShowing == true) { popup?.userClose(); manualOn = false; updateBubble(); return }
         manualOn = !manualOn
         if (manualOn) { dismissed = false; refreshBubble() } else updateBubble()
         toast(if (manualOn) "💬 채팅 도우미 열림" else "💬 채팅 도우미 닫힘")
     }
 
+    // ---------- 영상 자막 ----------
+    private fun startSubs() {
+        if (LiveSubs.running) { makePopup()?.showSubs(); return }
+        if (AppSettings.apiKey(Engine.GEMINI).isBlank()) { toast("영상 자막은 AI(Gemini) 키가 있어야 합니다 (설정에서 넣어 주세요)"); return }
+        chatPackage = currentPkg
+        bubble?.hide()
+        toast("📺 영상 자막 · '녹화/전송 시작' 창에서 [시작]을 눌러 주세요")
+        startActivity(android.content.Intent(this, com.inkas001.morago.VoiceGrabActivity::class.java).putExtra("mode", "subs")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION))
+    }
+    fun onSubsStarted() {
+        scope.launch {
+            delay(300)
+            val p = makePopup() ?: return@launch
+            p.onClosed = { updateBubble() }
+            p.showSubs(smallView = true)
+            toast("📺 자막 시작 · 💬를 누르면 크게 보고, 끄거나 언어를 바꿀 수 있어요")
+            updateBubble()
+        }
+    }
+    fun onSubsCancelled() { toast("영상 자막을 취소했습니다"); updateBubble() }
+
     /** 💬 누르기: 화면의 최근 메시지 중에서 고르기 */
     private fun bubbleTap() {
+        // 작은 자막을 보고 있으면 크게
+        if (popup?.mode == ChatPopup.Mode.SUBS_SMALL) { popup?.showSubs(); bubble?.hide(); return }
         val msgs = bubble?.recentMessages().orEmpty()
-        val p = popup ?: ChatPopup(this, wm ?: return, scope) { t -> insertNow(t) }.also { popup = it }
+        val p = makePopup() ?: return
         p.onClosed = { updateBubble() }
         bubble?.hide()
-        p.showPicker(msgs, readClip()) { picked -> startPopupFrom(picked) }
+        p.showPicker(msgs, readClip(), onPick = { picked -> startPopupFrom(picked) }, onSubs = { startSubs() })
     }
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()

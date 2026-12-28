@@ -207,7 +207,7 @@ class CaptureService : Service(), LifecycleOwner, SavedStateRegistryOwner {
     }
 
     private fun showOverlay() {
-        if (!AppSettings.floatingWindow || InternalAudio.forInput) return
+        return   // 다른 앱 위 자막 창은 없앰 (영상 자막은 채팅 도우미에서)
         if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) return
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val dm = resources.displayMetrics

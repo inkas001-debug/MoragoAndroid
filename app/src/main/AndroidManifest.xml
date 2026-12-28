@@ -121,6 +121,10 @@
             android:name=".core.VoiceGrabService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service
+            android:name=".core.SubsService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
         <!-- 내부 소리 통역 (다른 앱 소리 받기 + 자막 창) -->
         <service
             android:name=".core.CaptureService"

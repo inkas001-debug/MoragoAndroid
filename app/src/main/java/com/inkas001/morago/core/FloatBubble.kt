@@ -26,6 +26,8 @@ class FloatBubble(
     private val onTap: () -> Unit,
     private val onDrop: (String) -> Unit,
     private val onDropVoice: (Int, Int) -> Unit = { _, _ -> },
+    private val onDropVideo: () -> Unit = {},
+    private val onDropNothing: () -> Unit = {},
     private val onDismiss: () -> Unit = {},
 ) {
     /** 끄는 동안 화면 아래에 보이는 ✕ (여기 놓으면 닫기) */
@@ -131,10 +133,20 @@ class FloatBubble(
                             val found = nodeAt(e.rawX.toInt(), e.rawY.toInt())
                             clearMark()
                             snapToEdge()
+                            val x = e.rawX.toInt(); val y = e.rawY.toInt()
                             val text = found?.let { textOf(it) }
-                            // 음성 메시지(글자 없음, 재생 시간·'음성' 표시)는 소리를 들어서 번역
-                            if (text.isNullOrBlank() || looksVoice(text)) onDropVoice(e.rawX.toInt(), e.rawY.toInt())
-                            else onDrop(text)
+                            when {
+                                // 음성 메시지 (재생 시간·'음성' 표시)
+                                text != null && looksVoice(text) -> onDropVoice(x, y)
+                                // 영상 앱에서 화면 대부분을 덮는 설명 글은 영상으로 봄
+                                text != null && found != null && bigInVideoApp(found) -> onDropVideo()
+                                text != null -> onDrop(text)
+                                // 영상 화면 → 자막 모드
+                                looksVideoAt(x, y) -> onDropVideo()
+                                // 글자는 없지만 음성 메시지 재생 칸
+                                looksVoiceAt(x, y) -> onDropVoice(x, y)
+                                else -> onDropNothing()
+                            }
                         }
                     } else onTap()
                     true
@@ -149,6 +161,8 @@ class FloatBubble(
     /** 진단용 */
     var lastError: String? = null
     val visible: Boolean get() = view?.visibility == View.VISIBLE && view?.isAttachedToWindow == true
+
+    fun setIcon(t: String) { view?.let { if (it.text != t) it.text = t } }
 
     fun hide() { view?.visibility = View.GONE; clearMark(); hideTrash() }
 
@@ -165,6 +179,39 @@ class FloatBubble(
         place(p, v.width.takeIf { it > 0 } ?: dp(46))
         try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
     }
+
+    /** 그 자리를 덮는 모든 칸 (작은 것부터) */
+    private fun nodesAt(x: Int, y: Int): List<AccessibilityNodeInfo> {
+        val roots = try { svc.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+            .mapNotNull { it.root } } catch (e: Exception) { emptyList() }
+        val out = mutableListOf<Pair<Long, AccessibilityNodeInfo>>(); val r = Rect()
+        fun walk(n: AccessibilityNodeInfo?, d: Int) {
+            if (n == null || d > 50) return
+            n.getBoundsInScreen(r); if (!r.contains(x, y)) return
+            out += r.width().toLong() * r.height() to n
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+        }
+        roots.filter { it.packageName?.toString() != svc.packageName }.forEach { walk(it, 0) }
+        return out.sortedBy { it.first }.map { it.second }
+    }
+    private fun desc(n: AccessibilityNodeInfo) =
+        listOfNotNull(n.className?.toString(), n.viewIdResourceName, n.contentDescription?.toString()).joinToString(" ").lowercase()
+
+    private val videoApps = setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.ss.android.ugc.aweme",
+        "com.google.android.youtube", "com.twitter.android", "com.instagram.android", "com.facebook.katana",
+        "com.facebook.lite", "com.snapchat.android", "com.reddit.frontpage", "tv.twitch.android.app", "com.zhiliaoapp.musically.go")
+    private fun looksVideoAt(x: Int, y: Int): Boolean {
+        val nodes = nodesAt(x, y)
+        if (nodes.any { it.packageName?.toString() in videoApps }) return true
+        return nodes.any { n -> desc(n).let { d -> listOf("surfaceview", "textureview", "videoview", "player", "video", "동영상", "영상", "reel", "shorts").any { d.contains(it) } } }
+    }
+    private fun bigInVideoApp(n: AccessibilityNodeInfo): Boolean {
+        if (n.packageName?.toString() !in videoApps) return false
+        val r = Rect(); n.getBoundsInScreen(r); val (w, h) = screen()
+        return r.width().toLong() * r.height() > w.toLong() * h / 4
+    }
+    private fun looksVoiceAt(x: Int, y: Int): Boolean =
+        nodesAt(x, y).take(4).any { n -> desc(n).let { d -> listOf("seekbar", "voice", "audio", "음성", "보이스", "재생", "play").any { d.contains(it) } } }
 
     private fun looksVoice(t: String): Boolean {
         val s = t.trim().lowercase()
