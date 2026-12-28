@@ -43,6 +43,8 @@ class MainActivity : ComponentActivity() {
         try {
             val clip = (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).primaryClip ?: return
             if (clip.itemCount == 0) return
+            // Morago가 넣어 준 글(채팅 도우미·복사 메뉴)은 다시 가져오지 않음
+            if (clip.description?.label?.toString() == "Morago") return
             val t = clip.getItemAt(0).coerceToText(this)?.toString()?.trim().orEmpty()
             if (t.isEmpty() || t.length > 1500) return
             val p = getSharedPreferences("clipseen", MODE_PRIVATE)

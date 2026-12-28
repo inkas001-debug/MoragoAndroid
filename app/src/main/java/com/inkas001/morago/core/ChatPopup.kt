@@ -30,6 +30,7 @@ class ChatPopup(
     var onClosed: (() -> Unit)? = null
     private var root: View? = null
     private var job: Job? = null
+    private val extraJobs = mutableListOf<Job>()
     private val purple = Color.parseColor("#8E44EC")
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
     private fun rounded(color: Int, r: Int) = GradientDrawable().apply { cornerRadius = dp(r).toFloat(); setColor(color) }
@@ -134,7 +135,7 @@ class ChatPopup(
     }
 
     fun close() {
-        job?.cancel()
+        job?.cancel(); extraJobs.forEach { it.cancel() }; extraJobs.clear()
         root?.let { v ->
             (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
             try { wm.removeView(v) } catch (_: Exception) {}
@@ -223,6 +224,10 @@ class ChatPopup(
         }
         inputRow.addView(sendBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) })
         card.addView(inputRow)
+        // 한국어로 쓰는 동안 번역 추천 목록 (골라서 넣기)
+        val optLabel = TextView(ctx).apply { setTextColor(purple); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f); setPadding(0, dp(8), 0, 0) }
+        val optList = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        card.addView(optLabel); card.addView(optList)
 
         // 닫기 · 번역 넣기
         val bottom = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END; setPadding(0, dp(10), 0, 0) }
@@ -247,6 +252,7 @@ class ChatPopup(
         }
 
         var auto = false
+        var onLangChanged: () -> Unit = {}
         fun load() {
             fromBtn.text = "${from.name} ▾" + if (auto) "  (자동)" else ""
             sendBtn.text = "${from.name}로 넣기"
@@ -279,10 +285,34 @@ class ChatPopup(
             val pm = PopupMenu(ctx, fromBtn)
             Lang.all.forEachIndexed { i, l -> pm.menu.add(0, i, i, l.name) }
             pm.setOnMenuItemClickListener { item ->
-                from = Lang.all[item.itemId]; auto = false; ChatAssist.setReplyTarget(from); load(); true
+                from = Lang.all[item.itemId]; auto = false; ChatAssist.setReplyTarget(from); load(); onLangChanged(); true
             }
             pm.show()
         }
+        var optJob: Job? = null
+        fun suggestFor(src: String) {
+            optJob?.cancel()
+            if (src.isBlank()) { optLabel.text = ""; optList.removeAllViews(); return }
+            optJob = scope.launch {
+                delay(900)   // 입력을 잠깐 멈추면 만들기
+                optLabel.text = "✍️ ${from.name} 번역 추천 만드는 중…"
+                val opts = try { ChatAssist.replyOptions(src, from) } catch (e: Exception) { emptyList() }
+                if (!isActive) return@launch
+                optList.removeAllViews()
+                optLabel.text = if (opts.isEmpty()) "번역 추천을 만들지 못했습니다" else "✍️ ${from.name} 번역 추천 · 누르면 채팅 입력칸에 들어가요"
+                opts.forEach { o ->
+                    optList.addView(row(o.text, listOf(o.style, o.meaning).filter { it.isNotBlank() }.joinToString(" · ")) {
+                        ChatAssist.remember(src, o.text); insert(o.text)
+                    }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+                }
+            }.also { extraJobs.add(it) }
+        }
+        onLangChanged = { suggestFor(edit.text.toString().trim()) }
+        edit.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { suggestFor(s?.toString()?.trim().orEmpty()) }
+        })
         sendBtn.setOnClickListener {
             val src = edit.text.toString().trim(); if (src.isEmpty()) return@setOnClickListener
             sendBtn.text = "…"
