@@ -76,7 +76,8 @@ object LiveSubs {
         if (AppSettings.apiKey(Engine.GEMINI).isBlank()) { post { status = "AI(Gemini) 키가 있어야 자막을 만들 수 있습니다" }; return }
         post { status = "받아 적는 중…" }
         val prev = synchronized(lines) { lines.takeLast(2).joinToString(" ") { it.text } }
-        val r = try { recognize(pcm, prev) } catch (e: Exception) { post { status = "AI 오류 · ${e.message ?: ""}" }; return }
+        val r = try { recognize(pcm, prev) } catch (e: Exception) {
+            post { status = "AI 응답 오류로 한 문장을 건너뜀" + (e.message?.takeIf { it.length <= 6 }?.let { " ($it)" } ?: "") }; return }
         if (r == null) { post { status = if (paused) "일시정지" else "듣는 중…" }; return }
         AIUsage.record(r.text.length * 2 + 300)
         post {
@@ -104,6 +105,7 @@ object LiveSubs {
             "and translate them into natural ${my.englishName}. " +
             (if (prev.isNotBlank()) "The previous subtitle was: \"$prev\" (for context only, do not repeat it). " else "") +
             "If there is only music, noise or no clear speech, return empty strings. " +
+            "Write all characters directly (never use \\u escapes). " +
             "Reply ONLY with JSON: {\"lang\":\"en\",\"text\":\"...\",\"tr\":\"...\"}"
         val body = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray()
@@ -122,11 +124,28 @@ object LiveSubs {
         if (code !in 200..299) throw IllegalStateException("$code")
         val txt = JSONObject(resp).getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
             .getJSONArray("parts").getJSONObject(0).getString("text")
-        val j = JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1))
-        val text = j.optString("text").trim(); val tr = j.optString("tr").trim()
+        val raw = txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1)
+        val j = parseLoose(raw)
+        val text = j.optString("text").trim()
+        var tr = j.optString("tr").trim()
         if (text.isEmpty() || text == "-") return null
         val lc = j.optString("lang").lowercase().substringBefore('-')
         val lang = Lang.all.firstOrNull { it.mlKitCode == lc || it.id == lc }
-        return Sub(text, if (lang?.id == my.id) text else tr, lang)
+        // AI 번역이 비었거나 깨졌으면 기기 번역으로
+        if ((tr.isEmpty() || tr.contains("\\u")) && lang != null && lang.id != my.id)
+            tr = try { kotlinx.coroutines.runBlocking { TranslationService.translate(text, lang, my, 6000) } } catch (_: Exception) { null } ?: ""
+        return Sub(text, if (lang?.id == my.id) text else tr.ifEmpty { "(번역 실패)" }, lang)
+    }
+
+    /** AI가 가끔 깨진 JSON(잘못된 \u 이스케이프 등)을 줌 → 고쳐서 읽기, 안 되면 글자만 뽑기 */
+    private fun parseLoose(raw: String): JSONObject {
+        try { return JSONObject(raw) } catch (_: Exception) {}
+        var s = raw.replace(Regex("\\\\\\s+u"), "\\\\u")                       // "\ uc2ec" → "\uc2ec"
+        s = s.replace(Regex("\\\\u(?![0-9a-fA-F]{4})"), "")                        // 4자리 아닌 \u 버림
+        s = s.replace(Regex("\\\\(?![\"\\\\/bfnrtu])"), "")                   // 쓸 수 없는 \ 버림
+        try { return JSONObject(s) } catch (_: Exception) {}
+        fun field(k: String) = Regex("\"$k\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(raw)?.groupValues?.get(1)
+            ?.replace(Regex("\\\\[^\"]"), "")?.trim().orEmpty()
+        return JSONObject().put("lang", field("lang")).put("text", field("text")).put("tr", "")
     }
 }
