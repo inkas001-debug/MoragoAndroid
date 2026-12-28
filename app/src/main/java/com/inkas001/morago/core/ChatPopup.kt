@@ -99,7 +99,39 @@ class ChatPopup(
         card.setPadding(dp(14), 0, dp(14), dp(4))
         scaleTexts(card, fontScale)
         scroll.addView(card)
-        frame.addView(scroll)
+        scroll.isVerticalScrollBarEnabled = false
+        // 오른쪽 세로 스크롤 막대 (끌거나 눌러서 이동)
+        val body = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        body.addView(scroll, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val track = FrameLayout(ctx).apply {
+            background = rounded(Color.parseColor("#F2F2F7"), 6)
+        }
+        val thumb = View(ctx).apply { background = rounded(Color.parseColor("#B8A2F0"), 6) }
+        track.addView(thumb, FrameLayout.LayoutParams(-1, dp(40)))
+        body.addView(track, LinearLayout.LayoutParams(dp(12), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            rightMargin = dp(6); topMargin = dp(2); bottomMargin = dp(2)
+        })
+        frame.addView(body)
+        fun updateThumb() {
+            val content = card.height; val view = scroll.height; val th = track.height
+            if (content <= view || th == 0) { track.visibility = View.INVISIBLE; return }
+            track.visibility = View.VISIBLE
+            val h = (th * view.toFloat() / content).toInt().coerceAtLeast(dp(28))
+            val lpT = thumb.layoutParams as FrameLayout.LayoutParams
+            if (lpT.height != h) { lpT.height = h; thumb.layoutParams = lpT }
+            thumb.translationY = (th - h) * (scroll.scrollY.toFloat() / (content - view)).coerceIn(0f, 1f)
+        }
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> updateThumb() }
+        card.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> track.post { updateThumb() } }
+        track.setOnTouchListener { _, e ->
+            val content = card.height; val view = scroll.height
+            if (content > view) {
+                val h = thumb.height
+                val f = ((e.y - h / 2f) / (track.height - h).coerceAtLeast(1)).coerceIn(0f, 1f)
+                scroll.scrollTo(0, (f * (content - view)).toInt())
+            }
+            true
+        }
         // 오른쪽 아래 크기 조절 손잡이
         val resize = TextView(ctx).apply {
             text = "◢"; gravity = Gravity.END or Gravity.BOTTOM
