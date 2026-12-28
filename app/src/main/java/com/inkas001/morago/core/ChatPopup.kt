@@ -65,7 +65,7 @@ class ChatPopup(
     private var curScroll: ScrollView? = null
 
     private fun present(card: LinearLayout, focusable: Boolean, edit: EditText? = null,
-                        key: String = "", topBar: View? = null, onX: (() -> Unit)? = null) {
+                        key: String = "", topBar: View? = null, onX: (() -> Unit)? = null, fixedHeight: Boolean = false) {
         // 크기·위치는 모드별로 기억 (오른쪽 아래 ◢를 끌어서 바꿈)
         var maxH = prefs.getInt("popupH2$key", (screenH() * 0.45f).toInt()).coerceIn(dp(140), screenH() - dp(60))
         val width = prefs.getInt("popupW2$key", minOf((screenW() * 0.85f).toInt(), dp(480))).coerceIn(dp(220), screenW())
@@ -97,7 +97,9 @@ class ChatPopup(
         frame.addView(handle)
         topBar?.let { scaleTexts(it, fontScale); frame.addView(it) }
         val scroll = object : ScrollView(ctx) {
-            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+            // 자막 창은 높이 고정 (안에서 아래로 쌓이고 스크롤), 다른 창은 내용만큼
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxH,
+                if (fixedHeight) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST))
         }
         card.background = null
         card.setPadding(dp(14), 0, dp(14), dp(4))
@@ -456,13 +458,19 @@ class ChatPopup(
     // ================= 자막 모드 =================
 
     /** 줄 하나 (원문 작게·회색 + 번역 굵게) */
-    private fun subRow(s: LiveSubs.Sub, onTap: (() -> Unit)?) = LinearLayout(ctx).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(6), dp(4), dp(6))
-        addView(TextView(ctx).apply { text = s.text; setTextColor(Color.parseColor("#8E8E93")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f) })
+    /** 큰 창의 자막 한 쌍. now = 지금 자막(조금 크게·굵게·연보라 배경) */
+    private fun subRow(s: LiveSubs.Sub, onTap: (() -> Unit)?, now: Boolean = false) = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(6), dp(8), dp(6))
         addView(TextView(ctx).apply {
-            text = s.tr; setTextColor(Color.parseColor("#1C1C1E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            text = s.text; setTextSize(TypedValue.COMPLEX_UNIT_SP, if (now) 15f else 13f)
+            setTextColor(if (now) purple else Color.parseColor("#8E8E93"))
+            if (now) setTypeface(typeface, android.graphics.Typeface.BOLD)
         })
+        addView(TextView(ctx).apply {
+            text = s.tr; setTextColor(Color.parseColor("#1C1C1E")); setTextSize(TypedValue.COMPLEX_UNIT_SP, if (now) 18f else 15f)
+            if (now) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        if (now) background = rounded(Color.parseColor("#EFE7FF"), 10)
         if (onTap != null) setOnClickListener { onTap() }
     }
 
@@ -512,7 +520,7 @@ class ChatPopup(
             setPadding(dp(4), dp(12), dp(4), dp(4))
             setOnClickListener { show("", fromSubs = true) }
         })
-        present(card, focusable = false, key = "S", topBar = bar)
+        present(card, focusable = false, key = "S", topBar = bar, fixedHeight = true)
         if (root == null) return
         mode = Mode.SUBS
         var shown = 0
@@ -536,11 +544,11 @@ class ChatPopup(
                             setPadding(0, dp(8), 0, dp(8))
                         })
                     } else {
-                        val row = subRow(s) { show(s.text, fromSubs = true) }
+                        val now = s === newest
+                        val row = subRow(s, { show(s.text, fromSubs = true) }, now)
                         scaleTexts(row, fontScale)
-                        // 지금 자막은 연보라 배경으로 강조
-                        if (s === newest) row.background = rounded(Color.parseColor("#EFE7FF"), 10)
-                        list.addView(row)
+                        // 지금 자막 아래는 한 줄 띄움
+                        list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { if (now) bottomMargin = dp(18) })
                     }
                 }
                 shown = all.size
@@ -571,7 +579,12 @@ class ChatPopup(
         val key = "SS"
         val box = FrameLayout(ctx).apply { background = rounded(Color.parseColor("#B3000000"), 14) }
         val inner = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10)) }
-        box.addView(inner, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))   // 높이를 줄이면 위(오래된 줄)부터 잘림
+        box.addView(inner, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))   // 위에서 아래로 쌓임
+        // 꽉 차면 맨 위(오래된 줄)부터 빼기
+        inner.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (box.height > 0 && inner.height > box.height && inner.childCount > 1 && inner.getChildAt(0).tag == "past")
+                inner.post { if (inner.childCount > 1 && inner.getChildAt(0).tag == "past") inner.removeViewAt(0) }
+        }
         val w0 = prefs.getInt("popupW2$key", minOf((screenW() * 0.9f).toInt(), dp(520))).coerceIn(dp(200), screenW())
         val h0 = prefs.getInt("popupH2$key", -2)
         val lp = WindowManager.LayoutParams(w0, if (h0 > 0) h0 else WindowManager.LayoutParams.WRAP_CONTENT,
@@ -592,12 +605,29 @@ class ChatPopup(
             if (cur.isEmpty()) inner.addView(tv((if (LiveSubs.running) "📺 " else "⏹ ") + LiveSubs.status, Color.WHITE, 13, false))
             cur.forEachIndexed { i, s ->
                 val now = i == cur.lastIndex
-                // 지금 자막은 밝고 굵게, 지난 줄은 흐리게
-                inner.addView(tv(s.text, if (now) Color.parseColor("#E6E6E6") else Color.parseColor("#8A8A8A"), 12, false))
-                inner.addView(tv(s.tr, if (now) Color.WHITE else Color.parseColor("#A8A8A8"), if (now) 16 else 14, now).apply {
-                    setPadding(0, 0, 0, dp(5))
-                    if (now) setShadowLayer(4f, 0f, 1f, Color.BLACK)
-                })
+                if (!now) {
+                    // 지난 줄: 원래 크기·흐리게
+                    inner.addView(LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL; tag = "past"; setPadding(0, 0, 0, dp(5))
+                        addView(tv(s.text, Color.parseColor("#8A8A8A"), 12, false))
+                        addView(tv(s.tr, Color.parseColor("#B0B0B0"), 14, false))
+                    })
+                } else {
+                    // 지금 자막: 원문·번역 둘 다 조금 크게·굵게, 보라 띠 + 왼쪽 세로 줄, 아래 한 줄 띄움
+                    val pair = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL; tag = "now"
+                        background = rounded(Color.parseColor("#668E44EC"), 8)
+                        setPadding(0, dp(4), dp(8), dp(4))
+                    }
+                    pair.addView(View(ctx).apply { background = rounded(Color.parseColor("#C9B6FF"), 2) },
+                        LinearLayout.LayoutParams(dp(4), ViewGroup.LayoutParams.MATCH_PARENT).apply { rightMargin = dp(8) })
+                    pair.addView(LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        addView(tv(s.text, Color.parseColor("#FFE066"), 14, true))
+                        addView(tv(s.tr, Color.WHITE, 17, true).apply { setShadowLayer(4f, 0f, 1f, Color.BLACK) })
+                    })
+                    inner.addView(pair, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
+                }
             }
             if (LiveSubs.running && LiveSubs.hearing) inner.addView(tv("🎙 …", Color.parseColor("#C9B6FF"), 13, false).also { blink(it) })
             if (!LiveSubs.running && LiveSubs.lines.isNotEmpty()) inner.addView(tv("⏹ 자막 꺼짐", Color.parseColor("#FFB4B4"), 12, false))
