@@ -210,19 +210,24 @@ private fun VoiceSection() {
                     color = if (sel) Color.White else MColors.purple, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (sel) MColors.purple else Color.Transparent)
                         .clickable {
-                            if (ai && !s.hasKey(com.inkas001.morago.core.Engine.GEMINI))
-                                Toast.makeText(ctx, "AI 음성은 Gemini 키가 필요합니다. 위 'AI 번역'에서 Gemini 키를 넣어 주세요", Toast.LENGTH_LONG).show()
+                            if (ai && com.inkas001.morago.core.AiVoice.ttsEngines.none { s.hasKey(it) })
+                                Toast.makeText(ctx, "AI 음성은 Gemini·DeepSeek·ChatGPT 중 하나의 키가 필요합니다 (Claude는 음성이 없어요)", Toast.LENGTH_LONG).show()
                             else s.updateAiVoice(ai)
                         }.padding(vertical = 9.dp))
             }
         }
         if (s.aiVoice) {
-            Text("입력 카드·답변 추천·대화 번역을 사람 같은 목소리로 읽습니다 (Gemini). 문장마다 1~2초 늦고, 실패하거나 오프라인이면 폰 음성으로 읽습니다.",
+            val cur = com.inkas001.morago.core.AiVoice.currentEngine
+            Text("지금 고른 번역 AI의 목소리로 읽습니다" + (cur?.let { " · 지금: ${it.title} 음성" } ?: "") +
+                ". 음성이 없는 AI(Claude)이거나 한도·오류가 나면 키가 있는 다른 AI 음성, 그다음 폰 음성으로 읽습니다.",
                 fontSize = 12.sp, color = MColors.secondaryText)
             Divider()
-            val names = com.inkas001.morago.core.AiVoice.voices
-            PickerRow("목소리", names.firstOrNull { it.first == s.aiVoiceName }?.let { "${it.first} (${it.second})" } ?: s.aiVoiceName,
-                names.map { "${it.first} (${it.second})" }) { i -> s.updateAiVoiceName(names[i].first) }
+            if (cur != null) {
+                val names = com.inkas001.morago.core.AiVoice.voicesFor(cur)
+                val v = s.voiceFor(cur)
+                PickerRow("목소리 (${cur.title})", names.firstOrNull { it.first == v }?.let { "${it.first} (${it.second})" } ?: v,
+                    names.map { "${it.first} (${it.second})" }) { i -> s.updateVoiceFor(cur, names[i].first) }
+            }
             Divider()
             ToggleRow("동시통역에도 AI 음성", "실시간 통역도 AI 목소리로 읽습니다. 문장마다 늦어져 밀릴 수 있어요. 끄면 동시통역은 폰 음성.",
                 s.aiVoiceLive) { s.updateAiVoiceLive(it) }
@@ -240,7 +245,8 @@ private fun VoiceSection() {
                         test = if (a == null) "✗ " + (com.inkas001.morago.core.AiVoice.lastError ?: "응답 없음")
                         else {
                             Speaker.speak(Speaker.sample(s.myLang), s.myLang, id = "ai-sample")
-                            "✓ %.1f초 · %s · %s".format(ms / 1000f, com.inkas001.morago.core.AiVoice.goodModel ?: "", s.aiVoiceName)
+                            com.inkas001.morago.core.AiVoice.lastEngine.let { e ->
+                                "✓ %.1f초 · %s · %s".format(ms / 1000f, e?.title ?: "", e?.let { s.voiceFor(it) } ?: "") }
                         }
                     }
                 }, enabled = !testing) { Text(if (testing) "시험 중…" else "들어보기 · 연결 시험") }

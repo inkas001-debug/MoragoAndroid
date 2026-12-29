@@ -179,6 +179,21 @@ object AppSettings {
     fun updateAiVoiceLive(on: Boolean) { aiVoiceLive = on; prefs.edit().putBoolean("aiVoiceLive", on).apply() }
     fun updateAiVoice(on: Boolean) { aiVoice = on; prefs.edit().putBoolean("aiVoice", on).apply() }
     fun updateAiVoiceName(n: String) { aiVoiceName = n; prefs.edit().putString("aiVoiceName", n).apply() }
+    /** AI별 목소리 (Gemini는 예전 설정 그대로) */
+    private val voiceTick = mutableStateOf(0)
+    fun voiceFor(e: Engine): String {
+        voiceTick.value
+        return when (e) {
+            Engine.GEMINI -> aiVoiceName
+            Engine.DEEPSEEK -> prefs.getString("voice_DEEPSEEK", "stella") ?: "stella"
+            Engine.OPENAI -> prefs.getString("voice_OPENAI", "nova") ?: "nova"
+            else -> ""
+        }
+    }
+    fun updateVoiceFor(e: Engine, v: String) {
+        if (e == Engine.GEMINI) updateAiVoiceName(v) else prefs.edit().putString("voice_${e.name}", v).apply()
+        voiceTick.value++
+    }
     /** 대화 번역 보기: true = 대면(위쪽 뒤집힘), false = 옆으로 나란히 */
     var convFace by mutableStateOf(false); private set
     fun updateConvFace(on: Boolean) { convFace = on; prefs.edit().putBoolean("convFace", on).apply() }
