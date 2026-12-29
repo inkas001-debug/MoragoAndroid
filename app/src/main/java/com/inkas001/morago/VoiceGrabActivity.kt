@@ -5,14 +5,10 @@ import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
-import com.inkas001.morago.core.LiveSubs
 import com.inkas001.morago.core.ReplyButtonService
-import com.inkas001.morago.core.VoiceGrabService
 
-/** 휴대폰 소리 받기 허용 창만 띄우고 바로 닫힘. mode = "voice"(음성 메시지) / "subs"(영상 자막) */
+/** 화면·소리 받기 허용 창만 띄우고 바로 닫힘 (채팅 도우미: 글자 읽기·영상 자막·음성 메시지) */
 class VoiceGrabActivity : Activity() {
-    private val mode get() = intent?.getStringExtra("mode") ?: "voice"
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -26,14 +22,8 @@ class VoiceGrabActivity : Activity() {
     @Deprecated("old api")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        val ok = resultCode == RESULT_OK && data != null
-        if (mode == "subs") {
-            if (ok) { LiveSubs.start(applicationContext, resultCode, data!!); ReplyButtonService.instance?.onSubsStarted() }
-            else ReplyButtonService.instance?.onSubsCancelled()
-        } else if (ok) {
-            val s = Intent(this, VoiceGrabService::class.java).putExtra("code", resultCode).putExtra("data", data)
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(s) else startService(s)
-        } else ReplyButtonService.instance?.onVoiceGrabbed(null, "음성 듣기를 취소했습니다")
+        val svc = ReplyButtonService.instance
+        if (resultCode == RESULT_OK && data != null) svc?.onProjection(resultCode, data) else svc?.onProjectionDenied()
         finish()
         overridePendingTransition(0, 0)
     }

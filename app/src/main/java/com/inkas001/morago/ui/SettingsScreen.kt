@@ -411,11 +411,10 @@ private fun OtherAppsSection() {
     val ctx = LocalContext.current
     Section("다른 앱에서 번역") {
         // 채팅 도우미 전체 켜기/끄기 (접근성은 켜 둔 채로)
-        ToggleRow("채팅 도우미", "끄면 복사해도 팝업이 안 뜨고 💬도 안 보입니다. 접근성 설정은 그대로라, 다시 켜면 바로 동작합니다.",
-            AppSettings.chatHelperOn) {
+        ToggleRow("채팅 도우미", "끄면 💬가 보이지 않습니다.", AppSettings.chatHelperOn) {
             AppSettings.updateChatHelperOn(it)
-            val svc = com.inkas001.morago.core.ReplyButtonService.instance
-            if (!it) svc?.stopAll() else svc?.refreshBubble()
+            if (!it) com.inkas001.morago.core.ReplyButtonService.stop(ctx)
+            else com.inkas001.morago.core.ReplyButtonService.startIfAllowed(ctx)
         }
         OutlinedButton(onClick = {
             if (android.os.Build.VERSION.SDK_INT >= 33) {
@@ -444,68 +443,38 @@ private fun OtherAppsSection() {
             } else Toast.makeText(ctx, "화면 위를 두 번 내려 ⋮(또는 연필) → 버튼 편집에서 'Morago 번역'을 끌어다 놓으세요", Toast.LENGTH_LONG).show()
         }, modifier = Modifier.padding(top = 8.dp)) { Text("빠른 설정에 'Morago 번역' 추가") }
         Divider()
-        // 채팅 도우미 (접근성)
-        val on = remember { mutableStateOf(false) }
+        // 채팅 도우미: '다른 앱 위에 표시' 권한 (접근성 필요 없음)
+        val overlayOk = remember { mutableStateOf(android.provider.Settings.canDrawOverlays(ctx)) }
         val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
         DisposableEffect(lifecycle) {
             val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
-                if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                    val list = android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
-                    on.value = list.contains(ctx.packageName + "/") && list.contains("ReplyButtonService")
-                }
+                if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME) overlayOk.value = android.provider.Settings.canDrawOverlays(ctx)
             }
             lifecycle.lifecycle.addObserver(obs)
             onDispose { lifecycle.lifecycle.removeObserver(obs) }
         }
-        Text("접근성 'Morago 채팅 도우미' " + if (on.value) "· 켜짐 ✓" else "· 꺼짐 — 켜야 💬·팝업이 동작합니다",
-            fontSize = 15.sp, color = if (on.value) Color(0xFF1C1C1E) else Color(0xFFFF3B30), modifier = Modifier.padding(top = 8.dp))
+        Text("'다른 앱 위에 표시' " + if (overlayOk.value) "· 허용됨 ✓" else "· 허용 안 됨 — 허용해야 💬가 보입니다",
+            fontSize = 15.sp, color = if (overlayOk.value) Color(0xFF1C1C1E) else Color(0xFFFF3B30), modifier = Modifier.padding(top = 8.dp))
+        if (!overlayOk.value) OutlinedButton(onClick = {
+            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }, modifier = Modifier.padding(top = 6.dp)) { Text("다른 앱 위에 표시 허용하기") }
+        Text("Morago를 켜 둔 동안 다른 앱에서 💬가 보이고, Morago를 닫으면 사라집니다 (Morago 화면 안·실시간 통역 중에는 숨김).\n" +
+            "· 💬를 메시지 글자 위에 끌어다 놓으면 그 글을 읽어 번역합니다 (처음 한 번 '녹화/전송 시작' 허용)\n" +
+            "· 💬를 누르면 복사한 글·화면의 최근 글·📺 영상 자막·답장 쓰기 중에서 고릅니다\n" +
+            "· 고른 답장은 복사됩니다 → 채팅 입력칸을 길게 눌러 '붙여넣기'\n" +
+            "· 음성 메시지 위에 놓으면 듣기 준비 → 재생 버튼을 누르면 받아 적습니다\n" +
+            "· 화면 아래 ✕로 끌어다 놓으면 닫힙니다",
+            fontSize = 12.sp, color = MColors.secondaryText, modifier = Modifier.padding(top = 6.dp))
         val lastErr = remember { ctx.getSharedPreferences("bubble", 0).getString("lastError", null) }
-        lastErr?.let { Text("최근 막은 오류: $it", fontSize = 11.sp, color = MColors.secondaryText) }
-        Text("채팅 입력칸을 열면 💬가 나타납니다. 누르면 메시지를 골라 번역하고 답장을 넣을 수 있습니다. " +
-            "답장 언어는 동시통역 화면의 왼쪽 언어입니다. 켜려면 접근성에서 'Morago 채팅 도우미'를 켜 주세요.",
-            fontSize = 12.sp, color = MColors.secondaryText)
-        if (!on.value && android.os.Build.VERSION.SDK_INT >= 33) {
-            // 안드로이드 13+ 직접 설치한 앱: 먼저 앱 정보에서 '제한된 설정 허용'
-            Text("① 아래 [접근성 열기]에서 한 번 켜려고 눌러 보세요 (잠금 창이 뜨면 확인)\n② [앱 정보 열기] → 오른쪽 위 ⋮ → '제한된 설정 허용'\n③ 다시 [접근성 열기] → Morago 채팅 도우미 켜기 (바로가기는 끄기)",
-                fontSize = 12.sp, color = Color(0xFF3A3A3C), modifier = Modifier.padding(top = 6.dp))
-            OutlinedButton(onClick = {
-                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    android.net.Uri.parse("package:${ctx.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            }, modifier = Modifier.padding(top = 6.dp)) { Text("앱 정보 열기 (제한된 설정 허용)") }
-        }
-        OutlinedButton(onClick = {
-            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-        }, modifier = Modifier.padding(top = 6.dp)) { Text(if (on.value) "접근성 설정 열기" else "접근성 열기 (켜기)") }
-        Divider()
-        val bmodes = listOf("Morago를 켜 둔 동안만 (추천)", "답장 입력할 때만", "항상", "접근성 버튼으로만")
-        PickerRow("💬 떠 있는 버튼", bmodes[AppSettings.bubbleMode.coerceIn(0, 3)], bmodes) { i ->
-            AppSettings.updateBubbleMode(i); com.inkas001.morago.core.ReplyButtonService.instance?.updateBubble()
-        }
-        if (AppSettings.bubbleMode != 3) {
-            Text("네모난 접근성 버튼이 화면에 남아 있으면: 접근성 → 설치된 앱 → Morago 채팅 도우미 → '바로가기'를 꺼 주세요. " +
-                "💬는 Morago가 직접 띄웁니다.", fontSize = 12.sp, color = Color(0xFFFF9500))
-            TextButton(onClick = {
-                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            }) { Text("접근성 바로가기 끄러 가기", color = MColors.purple, fontSize = 13.sp) }
-        }
-        Text("'Morago를 켜 둔 동안만': Morago를 열면 다른 앱에서 💬가 보이고, Morago를 닫으면(뒤로 가기로 끝내거나 최근 앱에서 밀어서 닫기) 💬도 사라집니다. " +
-            "실시간 통역 중과 Morago 화면 안에서는 숨습니다. " +
-            "💬를 누르면 화면의 최근 메시지 중에서 골라 번역하고, 끌어서 메시지 위에 놓으면 그 메시지를 바로 번역합니다. 화면 아래 ✕로 끌어다 놓으면 닫힙니다.",
-            fontSize = 12.sp, color = MColors.secondaryText)
-        // 진단: 접근성 연결 여부와 💬 상태
+        lastErr?.let { Text("최근 오류: $it", fontSize = 11.sp, color = MColors.secondaryText) }
         var diag by remember { mutableStateOf<String?>(null) }
         TextButton(onClick = {
             val svc = com.inkas001.morago.core.ReplyButtonService.instance
-            diag = if (svc == null) "✗ 채팅 도우미(접근성)가 연결되어 있지 않습니다. 접근성에서 'Morago 채팅 도우미'를 켜 주세요. " +
-                "(켜져 있는데도 이렇게 나오면 껐다가 다시 켜 주세요)"
-            else "✓ 접근성 연결됨 · " + svc.forceBubble()
+            diag = if (svc == null) "✗ 채팅 도우미가 꺼져 있습니다. 채팅 도우미를 켜고 '다른 앱 위에 표시'를 허용해 주세요."
+            else "✓ 켜짐 · " + svc.forceBubble()
         }) { Text("💬 상태 확인 (시험으로 잠깐 띄우기)", color = MColors.purple, fontSize = 13.sp) }
         diag?.let { Text(it, fontSize = 12.sp, color = if (it.startsWith("✓")) MColors.purple else Color(0xFFFF3B30)) }
-        Divider()
-        ToggleRow("복사하면 바로 번역 창", "채팅에서 메시지를 '복사'하면 번역·답변 추천 창이 바로 뜹니다. (접근성 '채팅 도우미'가 켜져 있어야 함)",
-            AppSettings.popupOnCopy) { AppSettings.updatePopupOnCopy(it) }
         Divider()
         PickerRow("답장 말투", com.inkas001.morago.core.ChatAssist.tones.firstOrNull { it.first == AppSettings.chatTone }?.second ?: "정중하게",
             com.inkas001.morago.core.ChatAssist.tones.map { it.second }) { i -> AppSettings.updateChatTone(com.inkas001.morago.core.ChatAssist.tones[i].first) }

@@ -2,6 +2,7 @@ package com.inkas001.morago.core
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioRecord
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -63,30 +64,70 @@ object LiveSubs {
 
     private fun post(f: () -> Unit) = main.post { f(); listener?.invoke() }
 
-    /** 허용을 받은 뒤 시작 */
-    fun start(ctx: Context, code: Int, data: Intent) {
-        if (running) return
+    @Volatile private var capturing = false
+
+    /** 시작 (화면·소리 받기가 이미 허용되어 있어야 함: ScreenHub) */
+    fun start(ctx: Context): Boolean {
+        if (running) return true
+        val r = ScreenHub.playbackRecorder() ?: return false
         running = true; paused = false; detected = null; hearing = false
         post { lines.clear(); epoch = 0; status = "듣는 중…" }
         queue = Channel(6, BufferOverflow.DROP_OLDEST)
         val q = queue
         scope.launch { for ((pcm, ep) in q) work(pcm, ep) }
-        val i = Intent(ctx, SubsService::class.java).putExtra("code", code).putExtra("data", data)
-        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        capture(r)
+        return true
     }
+
+    /** 소리를 문장(말 → 0.7초 조용, 최대 8초) 단위로 잘라 넘김. 3초 넘게 조용하면 다음 영상으로 봄 */
+    private fun capture(r: AudioRecord) {
+        capturing = true
+        try { r.startRecording() } catch (_: Exception) { stoppedBySystem("소리를 받지 못했습니다"); return }
+        Thread {
+            val rate = 16000
+            val buf = ShortArray(1600); val bytes = ByteArray(3200)
+            var cur = ByteArrayOutputStream()
+            var heard = false; var quietMs = 0; var lenMs = 0; var ep = 0; var silentMs = 0; var hadLines = false
+            while (capturing) {
+                val n = r.read(buf, 0, buf.size)
+                if (n <= 0) continue
+                var peak = 0
+                for (i in 0 until n) {
+                    val v = kotlin.math.abs(buf[i].toInt()); if (v > peak) peak = v
+                    bytes[i * 2] = (buf[i].toInt() and 0xff).toByte(); bytes[i * 2 + 1] = (buf[i].toInt() shr 8 and 0xff).toByte()
+                }
+                val ms = n * 1000 / rate
+                if (peak > 700) {
+                    if (!heard) {
+                        // 오래 조용했다가 다시 소리 → 다음 영상
+                        if (hadLines && silentMs >= 3000) newScreenNow()
+                        ep = epoch; setHearing(true)
+                    }
+                    heard = true; quietMs = 0; silentMs = 0
+                } else { quietMs += ms; silentMs += ms }
+                if (heard) { cur.write(bytes, 0, n * 2); lenMs += ms }
+                if (heard && (quietMs >= 700 || lenMs >= 8000)) {
+                    if (lenMs - quietMs >= 500) { feed(cur.toByteArray(), ep); hadLines = true }
+                    cur = ByteArrayOutputStream(); heard = false; quietMs = 0; lenMs = 0
+                    setHearing(false)
+                }
+            }
+            try { r.stop(); r.release() } catch (_: Exception) {}
+        }.start()
+    }
+    private fun newScreenNow() { lastNewScreen = 0L; newScreen() }
 
     fun stop(ctx: Context) {
         if (!running) return
-        running = false; hearing = false
+        running = false; hearing = false; capturing = false
         queue.close()
-        ctx.stopService(Intent(ctx, SubsService::class.java))
         post { status = "자막 꺼짐" }
     }
 
     /** 서비스가 '자막 꺼짐'을 알릴 때 (시스템에서 녹화를 멈춘 경우 등) */
     internal fun stoppedBySystem(reason: String?) {
         if (!running) return
-        running = false; queue.close()
+        running = false; capturing = false; queue.close()
         post { status = reason ?: "자막 꺼짐" }
     }
 

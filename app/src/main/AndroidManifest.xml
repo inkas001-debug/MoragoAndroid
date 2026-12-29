@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- My AI: 설치된 AI 앱을 찾아서 열기 위해 -->
@@ -66,15 +66,11 @@
         <!-- 떠 있는 🌐 번역 버튼 (채팅 입력칸의 답장을 번역해서 바꿔 넣기) -->
         <service
             android:name=".core.ReplyButtonService"
-            android:exported="true"
-            android:label="Morago 채팅 도우미"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_config" />
+            android:exported="false"
+            android:foregroundServiceType="specialUse|mediaProjection">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating chat translation helper shown over other apps while the user keeps Morago open" />
         </service>
         <!-- 빠른 설정 타일: 채팅 도우미 켜기/끄기 -->
         <service
@@ -117,14 +113,6 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:noHistory="false" />
-        <service
-            android:name=".core.VoiceGrabService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-        <service
-            android:name=".core.SubsService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
         <!-- 내부 소리 통역 (다른 앱 소리 받기 + 자막 창) -->
         <service
             android:name=".core.CaptureService"

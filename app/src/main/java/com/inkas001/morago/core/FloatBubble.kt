@@ -1,6 +1,6 @@
 package com.inkas001.morago.core
 
-import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -11,7 +11,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import kotlin.math.abs
 
@@ -21,13 +20,11 @@ import kotlin.math.abs
  * - 끌어서 메시지 위에 놓기: 그 메시지를 바로 번역 (끄는 동안 어떤 메시지인지 테두리 표시)
  */
 class FloatBubble(
-    private val svc: AccessibilityService,
+    private val svc: Context,
     private val wm: WindowManager,
     private val onTap: () -> Unit,
-    private val onDrop: (String) -> Unit,
-    private val onDropVoice: (Int, Int) -> Unit = { _, _ -> },
-    private val onDropVideo: () -> Unit = {},
-    private val onDropNothing: () -> Unit = {},
+    /** 놓은 자리 (화면 좌표): 그 자리의 글자를 읽어서 번역 */
+    private val onDropAt: (Int, Int) -> Unit,
     private val onDismiss: () -> Unit = {},
 ) {
     /** 끄는 동안 화면 아래에 보이는 ✕ (여기 놓으면 닫기) */
@@ -40,7 +37,7 @@ class FloatBubble(
             text = "✕"; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#99000000")) }
         }
-        val p = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        val p = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = (w - size) / 2; y = h - size - dp(70) }
         try { wm.addView(t, p); trash = t; trashLp = p } catch (_: Exception) {}
@@ -89,7 +86,7 @@ class FloatBubble(
     fun show() {
         if (view != null) { fitToScreen(); view?.visibility = View.VISIBLE; return }
         val size = dp(46)
-        val p = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        val p = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -115,8 +112,7 @@ class FloatBubble(
                         try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
                         val near = overTrash(e.rawX.toInt(), e.rawY.toInt())
                         trash?.scaleX = if (near) 1.25f else 1f; trash?.scaleY = trash?.scaleX ?: 1f
-                        // 버튼 가운데 아래쪽의 메시지에 테두리
-                        if (near) clearMark() else markAt(e.rawX.toInt(), e.rawY.toInt())
+                        if (near) clearMark()
                     }
                     true
                 }
@@ -130,23 +126,10 @@ class FloatBubble(
                             p.x = startX; p.y = startY; try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
                             hide(); onDismiss()
                         } else {
-                            val found = nodeAt(e.rawX.toInt(), e.rawY.toInt())
                             clearMark()
-                            snapToEdge()
                             val x = e.rawX.toInt(); val y = e.rawY.toInt()
-                            val text = found?.let { textOf(it) }
-                            when {
-                                // 음성 메시지 (재생 시간·'음성' 표시)
-                                text != null && looksVoice(text) -> onDropVoice(x, y)
-                                // 영상 앱에서 화면 대부분을 덮는 설명 글은 영상으로 봄
-                                text != null && found != null && bigInVideoApp(found) -> onDropVideo()
-                                text != null -> onDrop(text)
-                                // 영상 화면 → 자막 모드
-                                looksVideoAt(x, y) -> onDropVideo()
-                                // 글자는 없지만 음성 메시지 재생 칸
-                                looksVoiceAt(x, y) -> onDropVoice(x, y)
-                                else -> onDropNothing()
-                            }
+                            snapToEdge()
+                            onDropAt(x, y)
                         }
                     } else onTap()
                     true
@@ -180,103 +163,5 @@ class FloatBubble(
         try { wm.updateViewLayout(v, p) } catch (_: Exception) {}
     }
 
-    /** 그 자리를 덮는 모든 칸 (작은 것부터) */
-    private fun nodesAt(x: Int, y: Int): List<AccessibilityNodeInfo> {
-        val roots = try { svc.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
-            .mapNotNull { it.root } } catch (e: Exception) { emptyList() }
-        val out = mutableListOf<Pair<Long, AccessibilityNodeInfo>>(); val r = Rect()
-        fun walk(n: AccessibilityNodeInfo?, d: Int) {
-            if (n == null || d > 50) return
-            n.getBoundsInScreen(r); if (!r.contains(x, y)) return
-            out += r.width().toLong() * r.height() to n
-            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
-        }
-        roots.filter { it.packageName?.toString() != svc.packageName }.forEach { walk(it, 0) }
-        return out.sortedBy { it.first }.map { it.second }
-    }
-    private fun desc(n: AccessibilityNodeInfo) =
-        listOfNotNull(n.className?.toString(), n.viewIdResourceName, n.contentDescription?.toString()).joinToString(" ").lowercase()
-
-    private val videoApps = setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill", "com.ss.android.ugc.aweme",
-        "com.google.android.youtube", "com.twitter.android", "com.instagram.android", "com.facebook.katana",
-        "com.facebook.lite", "com.snapchat.android", "com.reddit.frontpage", "tv.twitch.android.app", "com.zhiliaoapp.musically.go")
-    private fun looksVideoAt(x: Int, y: Int): Boolean {
-        val nodes = nodesAt(x, y)
-        if (nodes.any { it.packageName?.toString() in videoApps }) return true
-        return nodes.any { n -> desc(n).let { d -> listOf("surfaceview", "textureview", "videoview", "player", "video", "동영상", "영상", "reel", "shorts").any { d.contains(it) } } }
-    }
-    private fun bigInVideoApp(n: AccessibilityNodeInfo): Boolean {
-        if (n.packageName?.toString() !in videoApps) return false
-        val r = Rect(); n.getBoundsInScreen(r); val (w, h) = screen()
-        return r.width().toLong() * r.height() > w.toLong() * h / 4
-    }
-    private fun looksVoiceAt(x: Int, y: Int): Boolean =
-        nodesAt(x, y).take(4).any { n -> desc(n).let { d -> listOf("seekbar", "voice", "audio", "음성", "보이스", "재생", "play").any { d.contains(it) } } }
-
-    private fun looksVoice(t: String): Boolean {
-        val s = t.trim().lowercase()
-        if (Regex("^\\d{1,2}:\\d{2}(\\s*/\\s*\\d{1,2}:\\d{2})?$").matches(s)) return true
-        return s.length < 40 && listOf("음성", "보이스", "voice", "audio", "재생", "play", "ボイス", "音声", "语音", "語音").any { s.contains(it) }
-    }
-
-    private fun textOf(n: AccessibilityNodeInfo): String? =
-        (n.text?.toString() ?: n.contentDescription?.toString())?.trim()?.takeIf { it.isNotEmpty() }
-
-    /** 그 위치에 있는 글자가 있는 가장 작은 칸 (입력칸 제외, 우리 창 제외) */
-    fun nodeAt(x: Int, y: Int): AccessibilityNodeInfo? {
-        val roots = try { svc.windows.mapNotNull { it.root } } catch (e: Exception) { emptyList() }
-        var best: AccessibilityNodeInfo? = null; var bestArea = Long.MAX_VALUE
-        val r = Rect()
-        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
-            if (n == null || depth > 50) return
-            n.getBoundsInScreen(r)
-            if (!r.contains(x, y)) return
-            if (!n.isEditable && textOf(n) != null) {
-                val area = r.width().toLong() * r.height()
-                if (area in 1 until bestArea) { bestArea = area; best = n }
-            }
-            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
-        }
-        roots.filter { it.packageName?.toString() != svc.packageName }.forEach { walk(it, 0) }
-        return best
-    }
-
-    private var markedNode: Rect? = null
-    private fun markAt(x: Int, y: Int) {
-        val n = nodeAt(x, y)
-        if (n == null) { clearMark(); return }
-        val r = Rect(); n.getBoundsInScreen(r)
-        if (r == markedNode) return
-        markedNode = r
-        val hp = WindowManager.LayoutParams(r.width() + dp(8), r.height() + dp(8), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; this.x = r.left - dp(4); this.y = r.top - dp(4) }
-        val h = highlight ?: View(svc).apply {
-            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setStroke(dp(3), Color.parseColor("#8E44EC")); setColor(Color.parseColor("#228E44EC")) }
-        }
-        try { if (highlight == null) { wm.addView(h, hp); highlight = h } else wm.updateViewLayout(h, hp) } catch (_: Exception) {}
-    }
-
-    private fun clearMark() { highlight?.let { try { wm.removeView(it) } catch (_: Exception) {} }; highlight = null; markedNode = null }
-
-    /** 지금 화면의 최근 메시지들 (아래쪽이 최근). 위쪽 제목줄·입력칸·짧은 버튼 글자는 뺌 */
-    fun recentMessages(max: Int = 6): List<String> {
-        val dm = svc.resources.displayMetrics
-        val roots = try { svc.windows.mapNotNull { it.root } } catch (e: Exception) { emptyList() }
-        val found = mutableListOf<Pair<Int, String>>()
-        val r = Rect()
-        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
-            if (n == null || depth > 50) return
-            val t = n.text?.toString()?.trim()
-            if (!n.isEditable && !t.isNullOrEmpty() && t.length >= 2 && n.childCount == 0) {
-                n.getBoundsInScreen(r)
-                val isButton = n.isClickable && t.length <= 6 && !t.contains(' ')
-                if (r.top > dm.heightPixels * 0.1 && !isButton && !Regex("^(오전|오후)?\\s?\\d{1,2}:\\d{2}$|^\\d+$").matches(t))
-                    found.add(r.top to t)
-            }
-            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
-        }
-        roots.filter { it.packageName?.toString() != svc.packageName }.forEach { walk(it, 0) }
-        return found.sortedBy { it.first }.map { it.second }.distinct().takeLast(max)
-    }
+    private fun clearMark() { highlight?.let { try { wm.removeView(it) } catch (_: Exception) {} }; highlight = null }
 }

@@ -158,7 +158,7 @@ class ChatPopup(
         var flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         if (!focusable) flags = flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         val lp = WindowManager.LayoutParams(width, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, flags, PixelFormat.TRANSLUCENT).apply {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
             x = prefs.getInt("popupX$key", (screenW() - width) / 2).coerceIn(0, (screenW() - dp(120)).coerceAtLeast(0))
             y = prefs.getInt("popupY$key", dp(60)).coerceIn(dp(24), (screenH() - dp(200)).coerceAtLeast(dp(24)))
@@ -595,7 +595,7 @@ class ChatPopup(
         val w0 = prefs.getInt("popupW2$key", minOf((screenW() * 0.9f).toInt(), dp(520))).coerceIn(dp(200), screenW())
         val h0 = prefs.getInt("popupH2$key", dp(190))
         val lp = WindowManager.LayoutParams(w0, h0.coerceAtLeast(dp(60)),
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -648,7 +648,7 @@ class ChatPopup(
             text = label; gravity = Gravity.CENTER; setTextColor(Color.WHITE); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             background = rounded(Color.parseColor("#CC8E44EC"), 10)
         }
-        fun gripLp() = WindowManager.LayoutParams(g, g, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        fun gripLp() = WindowManager.LayoutParams(g, g, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
             .apply { gravity = Gravity.TOP or Gravity.START }
         val move = gripView("⠿"); val moveLp = gripLp()
@@ -658,7 +658,7 @@ class ChatPopup(
         val thumb = View(ctx).apply { background = rounded(Color.parseColor("#CCC9B6FF"), 6) }
         bar.addView(thumb, FrameLayout.LayoutParams(-1, dp(30)))
         val barW = dp(16)
-        val barLp = WindowManager.LayoutParams(barW, dp(60), WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        val barLp = WindowManager.LayoutParams(barW, dp(60), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT)
             .apply { gravity = Gravity.TOP or Gravity.START }
         fun updateThumb() {

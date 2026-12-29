@@ -19,14 +19,10 @@ class HelperTile : TileService() {
         AppSettings.init(this)
         val on = !AppSettings.chatHelperOn
         AppSettings.updateChatHelperOn(on)
-        if (!on) ReplyButtonService.instance?.stopAll() else ReplyButtonService.instance?.refreshBubble()
+        if (!on) ReplyButtonService.stop(this)
+        else if (com.inkas001.morago.moragoOpen) ReplyButtonService.startIfAllowed(this)
         refresh()
-        val enabled = ReplyButtonService.instance != null
-        Toast.makeText(this, when {
-            on && !enabled -> "채팅 도우미를 켰습니다 (접근성의 'Morago 채팅 도우미'도 켜져 있어야 합니다)"
-            on -> "채팅 도우미 켜짐"
-            else -> "채팅 도우미 꺼짐"
-        }, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, if (on) "채팅 도우미 켜짐 (Morago를 켜 둔 동안 💬)" else "채팅 도우미 꺼짐", Toast.LENGTH_SHORT).show()
     }
 
     private fun refresh() {

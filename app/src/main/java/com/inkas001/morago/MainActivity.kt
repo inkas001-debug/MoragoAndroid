@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         com.inkas001.morago.core.TranslationMemory.init(this)
         moragoOpen = true
         com.inkas001.morago.core.ReplyButtonService.instance?.setAppSession(true)
+        com.inkas001.morago.core.ReplyButtonService.startIfAllowed(this)
         JapaneseReading.warmUp()
         intent?.getStringExtra("open")?.let { openRoute = it }
         intent?.getStringExtra("importText")?.let { importText = it }
@@ -39,6 +40,12 @@ class MainActivity : ComponentActivity() {
     }
 
     // 앱이 앞에 나와 포커스를 받으면: 새로 복사한 글이 있으면 번역할지 물어봄
+    override fun onResume() {
+        super.onResume()
+        // '다른 앱 위에 표시'를 막 허용하고 돌아왔을 때도 켜지게
+        com.inkas001.morago.core.ReplyButtonService.startIfAllowed(this)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
@@ -69,6 +76,8 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) {
             moragoOpen = false
             com.inkas001.morago.core.ReplyButtonService.instance?.setAppSession(false)
+            // Morago를 닫으면 채팅 도우미(💬·화면 받기)도 끔
+            if (isFinishing) com.inkas001.morago.core.ReplyButtonService.stop(this)
         }
         // 뒤로 가기로 앱을 완전히 닫으면 내부 소리 받기도 끔
         if (isFinishing && com.inkas001.morago.core.InternalAudio.running) {
