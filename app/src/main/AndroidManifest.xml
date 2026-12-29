@@ -63,7 +63,7 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
-        <!-- 떠 있는 🌐 번역 버튼 (채팅 입력칸의 답장을 번역해서 바꿔 넣기) -->
+        <!-- 채팅 도우미 (💬, 다른 앱 위에 표시) -->
         <service
             android:name=".core.ReplyButtonService"
             android:exported="false"
@@ -71,29 +71,6 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Floating chat translation helper shown over other apps while the user keeps Morago open" />
-        </service>
-        <!-- 빠른 설정 타일: 채팅 도우미 켜기/끄기 -->
-        <service
-            android:name=".HelperTile"
-            android:exported="true"
-            android:icon="@android:drawable/ic_menu_send"
-            android:label="채팅 도우미"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
-        </service>
-        <!-- 빠른 설정 타일: 복사한 글 번역 -->
-        <service
-            android:name=".MoragoTile"
-            android:exported="true"
-            android:icon="@android:drawable/ic_menu_edit"
-            android:label="Morago 번역"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
         </service>
         <!-- 입력칸 '글자 찍기' 사진 저장 -->
         <provider

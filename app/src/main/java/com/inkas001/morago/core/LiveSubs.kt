@@ -36,6 +36,11 @@ object LiveSubs {
 
     internal fun setHearing(on: Boolean) { if (hearing != on) { hearing = on; post { } } }
 
+    /** 🧹 지우기: 쌓인 자막을 모두 지움 (받아 적기는 계속) */
+    fun clear() {
+        post { lines.clear(); epoch++ }
+    }
+
     /** 다음 영상·다른 화면: 작은 자막은 비우고 큰 창 기록에는 구분선 */
     fun newScreen() {
         if (!running) return

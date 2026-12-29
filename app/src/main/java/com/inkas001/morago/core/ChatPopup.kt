@@ -505,7 +505,8 @@ class ChatPopup(
         val pauseChip = chip("⏸") { v -> LiveSubs.paused = !LiveSubs.paused; v.text = if (LiveSubs.paused) "▶" else "⏸"; LiveSubs.listener?.invoke() }
         val stopChip = chip("⏹") { LiveSubs.stop(ctx) }
         val smallChip = chip("작게") { showSubsSmall() }
-        listOf(langChip, pauseChip, stopChip, smallChip).forEach {
+        val clearChip = chip("🧹") { LiveSubs.clear() }
+        listOf(langChip, pauseChip, stopChip, clearChip, smallChip).forEach {
             bar.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(5) })
         }
 
