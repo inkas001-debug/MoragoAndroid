@@ -654,6 +654,9 @@ class ChatPopup(
             .apply { gravity = Gravity.TOP or Gravity.START }
         val move = gripView("⠿"); val moveLp = gripLp()
         val size = gripView("◢"); val sizeLp = gripLp()
+        // 오른쪽 위 🧹: 바로 지우기
+        val clean = gripView("🧹").apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); setOnClickListener { LiveSubs.clear() } }
+        val cleanLp = gripLp()
         // 오른쪽 스크롤 막대 (이 막대만 손가락을 받음)
         val bar = FrameLayout(ctx).apply { background = rounded(Color.parseColor("#33FFFFFF"), 6) }
         val thumb = View(ctx).apply { background = rounded(Color.parseColor("#CCC9B6FF"), 6) }
@@ -691,13 +694,18 @@ class ChatPopup(
             val bh = if (box.height > 0) box.height else lp.height.coerceAtLeast(dp(80))
             moveLp.x = lp.x - g / 3; moveLp.y = lp.y - g / 3
             sizeLp.x = lp.x + bw - g * 2 / 3; sizeLp.y = lp.y + bh - g * 2 / 3
-            barLp.x = lp.x + bw - barW - dp(4); barLp.y = lp.y + dp(8)
-            barLp.height = (bh - dp(8) - g).coerceAtLeast(dp(30))
-            try { wm.updateViewLayout(move, moveLp); wm.updateViewLayout(size, sizeLp); wm.updateViewLayout(bar, barLp) } catch (_: Exception) {}
+            cleanLp.x = lp.x + bw - g * 2 / 3; cleanLp.y = lp.y - g / 3
+            barLp.x = lp.x + bw - barW - dp(4); barLp.y = lp.y + g * 2 / 3 + dp(4)
+            barLp.height = (bh - g * 2 / 3 - g - dp(4)).coerceAtLeast(dp(30))
+            try {
+                wm.updateViewLayout(move, moveLp); wm.updateViewLayout(size, sizeLp)
+                wm.updateViewLayout(bar, barLp); wm.updateViewLayout(clean, cleanLp)
+            } catch (_: Exception) {}
         }
         try {
             wm.addView(bar, barLp); grips += bar
             wm.addView(move, moveLp); grips += move; wm.addView(size, sizeLp); grips += size
+            wm.addView(clean, cleanLp); grips += clean
         } catch (_: Exception) {}
         box.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> placeGrips() }
         var dx = 0f; var dy = 0f; var sx = 0; var sy = 0; var sw = 0; var sh = 0

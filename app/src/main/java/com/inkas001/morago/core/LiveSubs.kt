@@ -38,7 +38,9 @@ object LiveSubs {
 
     /** 🧹 지우기: 쌓인 자막을 모두 지움 (받아 적기는 계속) */
     fun clear() {
-        post { lines.clear(); epoch++ }
+        // 번호는 바로 올림 (지금 받아 적는 문장도 새 번호를 받게)
+        synchronized(this) { epoch++ }
+        post { lines.clear() }
     }
 
     /** 다음 영상·다른 화면: 작은 자막은 비우고 큰 창 기록에는 구분선 */
@@ -47,10 +49,9 @@ object LiveSubs {
         val now = System.currentTimeMillis()
         if (now - lastNewScreen < 1500) return
         lastNewScreen = now
-        post {
-            epoch++
-            if (lines.isNotEmpty() && !lines.last().divider) lines.add(Sub("", "", null, epoch, divider = true))
-        }
+        // 번호를 바로 올려야 다음 문장이 새 영상 것으로 들어감 (나중에 올리면 투명창에 안 보였음)
+        val e = synchronized(this) { ++epoch }
+        post { if (lines.isNotEmpty() && !lines.last().divider) lines.add(Sub("", "", null, e, divider = true)) }
     }
 
     val lines = mutableListOf<Sub>()          // 메인 스레드에서만
@@ -76,7 +77,8 @@ object LiveSubs {
         if (running) return true
         val r = ScreenHub.playbackRecorder() ?: return false
         running = true; paused = false; detected = null; hearing = false
-        post { lines.clear(); epoch = 0; status = "듣는 중…" }
+        synchronized(this) { epoch = 0 }
+        post { lines.clear(); status = "듣는 중…" }
         queue = Channel(6, BufferOverflow.DROP_OLDEST)
         val q = queue
         scope.launch { for ((pcm, ep) in q) work(pcm, ep) }
@@ -179,14 +181,14 @@ object LiveSubs {
             "and translate them into natural ${my.englishName}. " +
             (if (prev.isNotBlank()) "The previous subtitle was: \"$prev\" (for context only, do not repeat it). " else "") +
             "If there is only music, noise or no clear speech, return empty strings. " +
-            "Write all characters directly (never use \\u escapes). " +
-            "Reply ONLY with JSON: {\"lang\":\"en\",\"text\":\"...\",\"tr\":\"...\"}"
+            "Write every character directly as normal text (no escape codes, no JSON, no quotes). " +
+            "Reply with exactly three lines and nothing else:\nLANG: <ISO code>\nTEXT: <original words>\nTR: <translation>\n" +
+            "If there is no speech, reply: LANG: -"
         val body = JSONObject()
             .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray()
                 .put(JSONObject().put("text", prompt))
                 .put(JSONObject().put("inline_data", JSONObject().put("mime_type", "audio/wav")
                     .put("data", Base64.encodeToString(wav(pcm), Base64.NO_WRAP)))))))
-            .put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
         val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/${Engine.GEMINI.defaultModel}:generateContent")
             .openConnection() as HttpURLConnection
         conn.requestMethod = "POST"; conn.connectTimeout = 8000; conn.readTimeout = 20000; conn.doOutput = true
@@ -198,18 +200,31 @@ object LiveSubs {
         if (code !in 200..299) throw IllegalStateException("$code")
         val txt = JSONObject(resp).getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
             .getJSONArray("parts").getJSONObject(0).getString("text")
-        val raw = txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1)
-        val j = parseLoose(raw)
-        val text = j.optString("text").trim()
-        var tr = j.optString("tr").trim()
-        if (text.isEmpty() || text == "-") return null
-        val lc = j.optString("lang").lowercase().substringBefore('-')
+        // 세 줄 글 (LANG / TEXT / TR). 혹시 JSON으로 오면 그것도 읽음
+        fun line(k: String) = Regex("(?im)^\\s*\\**$k\\**\\s*[:：]\\s*(.*)$").find(txt)?.groupValues?.get(1)?.trim().orEmpty()
+        var text = line("TEXT"); var tr = line("TR"); var lcRaw = line("LANG")
+        if (text.isEmpty() && txt.contains('{')) {
+            val j = parseLoose(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1))
+            text = j.optString("text"); tr = j.optString("tr"); lcRaw = j.optString("lang")
+        }
+        text = unescape(text).trim().trim('"'); tr = unescape(tr).trim().trim('"')
+        if (lcRaw.trim() == "-" || text.isEmpty() || text == "-") return null
+        val lc = lcRaw.lowercase().trim().substringBefore('-').take(3)
         val lang = Lang.all.firstOrNull { it.mlKitCode == lc || it.id == lc }
         // AI 번역이 비었거나 깨졌으면 기기 번역으로
-        if ((tr.isEmpty() || tr.contains("\\u")) && lang != null && lang.id != my.id)
+        if ((tr.isEmpty() || looksBroken(tr)) && lang != null && lang.id != my.id)
             tr = try { kotlinx.coroutines.runBlocking { TranslationService.translate(text, lang, my, 6000) } } catch (_: Exception) { null } ?: ""
         return Sub(text, if (lang?.id == my.id) text else tr.ifEmpty { "(번역 실패)" }, lang)
     }
+
+    /** 글 속의 \\uXXXX 코드를 원래 글자로, 되돌릴 수 없는 찌꺼기는 지움 */
+    private fun unescape(s: String): String {
+        var t = Regex("\\\\\\s*u([0-9a-fA-F]{4})").replace(s) { it.groupValues[1].toInt(16).toChar().toString() }
+        t = t.replace(Regex("\\\\u[0-9a-fA-F]{0,3}"), "").replace("\\n", " ").replace("\\\"", "\"")
+        return t.replace("\\", "")
+    }
+    /** 한글 바로 옆에 16진수 찌꺼기(예: "섐ac0")가 붙어 있으면 깨진 번역 */
+    private fun looksBroken(s: String) = Regex("[가-힣][0-9]*[a-f][0-9a-f]{1,3}(?![0-9a-zA-Z])").containsMatchIn(s) || s.contains("\\u")
 
     /** AI가 가끔 깨진 JSON(잘못된 \u 이스케이프 등)을 줌 → 고쳐서 읽기, 안 되면 글자만 뽑기 */
     private fun parseLoose(raw: String): JSONObject {
