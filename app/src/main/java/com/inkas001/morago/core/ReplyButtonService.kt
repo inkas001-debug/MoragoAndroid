@@ -42,11 +42,18 @@ class ReplyButtonService : Service() {
         private const val NOTIF = 21
 
         /** Morago를 열 때 켜기 (채팅 도우미 켜짐 + '다른 앱 위에 표시' 허용 시) */
-        fun startIfAllowed(ctx: Context) {
+        /** 마지막으로 켜지 못한 이유 (설정 화면 진단용) */
+        @Volatile var startError: String? = null
+
+        fun startIfAllowed(ctx: Context): String? {
             AppSettings.init(ctx)
-            if (!AppSettings.chatHelperOn || !android.provider.Settings.canDrawOverlays(ctx)) return
+            if (!AppSettings.chatHelperOn) return "채팅 도우미 스위치가 꺼져 있어요"
+            if (!android.provider.Settings.canDrawOverlays(ctx)) return "'다른 앱 위에 표시'가 허용되지 않았어요"
+            if (instance != null) return null
             val i = Intent(ctx, ReplyButtonService::class.java)
-            try { if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i) } catch (_: Exception) {}
+            return try {
+                if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i); null
+            } catch (e: Exception) { "시작 실패: ${e.javaClass.simpleName} ${e.message ?: ""}".also { startError = it } }
         }
         fun stop(ctx: Context) { ctx.stopService(Intent(ctx, ReplyButtonService::class.java)) }
     }
@@ -66,14 +73,19 @@ class ReplyButtonService : Service() {
             Build.VERSION.SDK_INT >= 29 && withProjection -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             else -> 0
         }
-        try { ServiceCompat.startForeground(this, NOTIF, n, type) } catch (e: Exception) { noteError(e) }
+        try { ServiceCompat.startForeground(this, NOTIF, n, type) }
+        catch (e: Exception) {
+            startError = "포그라운드 시작 실패: ${e.javaClass.simpleName} ${e.message ?: ""}"; noteError(e)
+            // 종류 없이 다시 시도 (안드로이드 13 이하)
+            if (Build.VERSION.SDK_INT < 34) try { startForeground(NOTIF, n) } catch (_: Exception) {}
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
         AppSettings.init(this)
-        notifyForeground(false)
+        try { notifyForeground(false) } catch (e: Throwable) { startError = "알림 시작 실패: ${e.message}"; noteError(e) }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         appSession = com.inkas001.morago.moragoOpen
         bubble = FloatBubble(this, wm!!, onTap = { bubbleTap() }, onDropAt = { x, y -> dropAt(x, y) },

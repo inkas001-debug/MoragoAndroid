@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -469,10 +470,18 @@ private fun OtherAppsSection() {
         val lastErr = remember { ctx.getSharedPreferences("bubble", 0).getString("lastError", null) }
         lastErr?.let { Text("최근 오류: $it", fontSize = 11.sp, color = MColors.secondaryText) }
         var diag by remember { mutableStateOf<String?>(null) }
+        val diagScope = rememberCoroutineScope()
         TextButton(onClick = {
-            val svc = com.inkas001.morago.core.ReplyButtonService.instance
-            diag = if (svc == null) "✗ 채팅 도우미가 꺼져 있습니다. 채팅 도우미를 켜고 '다른 앱 위에 표시'를 허용해 주세요."
-            else "✓ 켜짐 · " + svc.forceBubble()
+            diagScope.launch {
+                // 꺼져 있으면 켜 보고 이유를 알려 줌
+                val why = com.inkas001.morago.core.ReplyButtonService.startIfAllowed(ctx)
+                if (why != null) { diag = "✗ $why"; return@launch }
+                diag = "확인 중…"
+                kotlinx.coroutines.delay(900)
+                val svc = com.inkas001.morago.core.ReplyButtonService.instance
+                diag = if (svc == null) "✗ 채팅 도우미가 시작되지 않았어요 · " + (com.inkas001.morago.core.ReplyButtonService.startError ?: "이유를 알 수 없음")
+                else "✓ 켜짐 · " + svc.forceBubble()
+            }
         }) { Text("💬 상태 확인 (시험으로 잠깐 띄우기)", color = MColors.purple, fontSize = 13.sp) }
         diag?.let { Text(it, fontSize = 12.sp, color = if (it.startsWith("✓")) MColors.purple else Color(0xFFFF3B30)) }
         Divider()
