@@ -23,6 +23,8 @@ class MainActivity : ComponentActivity() {
         com.inkas001.morago.core.AudioRelease.appContext = applicationContext
         Speaker.init(this)
         com.inkas001.morago.core.TranslationMemory.init(this)
+        moragoOpen = true
+        com.inkas001.morago.core.ReplyButtonService.instance?.setAppSession(true)
         JapaneseReading.warmUp()
         intent?.getStringExtra("open")?.let { openRoute = it }
         intent?.getStringExtra("importText")?.let { importText = it }
@@ -63,6 +65,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // 뒤로 가기로 끝내거나 최근 앱에서 밀어서 닫으면 💬도 사라짐 (화면 회전 등은 제외)
+        if (!isChangingConfigurations) {
+            moragoOpen = false
+            com.inkas001.morago.core.ReplyButtonService.instance?.setAppSession(false)
+        }
         // 뒤로 가기로 앱을 완전히 닫으면 내부 소리 받기도 끔
         if (isFinishing && com.inkas001.morago.core.InternalAudio.running) {
             InterpreterModel.stop()
@@ -88,6 +95,9 @@ class MainActivity : ComponentActivity() {
 var clipOffer by androidx.compose.runtime.mutableStateOf<String?>(null)
 
 /** 다른 앱에서 가져온 글 (동시통역 입력 카드로) */
+/** Morago 화면이 열려 있는지 (채팅 도우미가 💬를 보일지 정할 때) */
+@Volatile var moragoOpen = false
+
 var importText by androidx.compose.runtime.mutableStateOf<String?>(null)
 
 /** 알림에서 열 화면 */

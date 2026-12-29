@@ -185,6 +185,7 @@ class ReplyButtonService : AccessibilityService() {
             onDropVideo = { startSubs() },
             onDropNothing = { toast("여기서는 번역할 글·음성·영상을 찾지 못했어요") },
             onDismiss = { dismissed = true; manualOn = false; toast("💬 닫음") })
+        appSession = com.inkas001.morago.moragoOpen
         scope.launch { delay(600); refreshBubble() }
         // 안드로이드 접근성 버튼(네모 버튼)을 누르면 💬 보이기/닫기
         try {
@@ -215,7 +216,8 @@ class ReplyButtonService : AccessibilityService() {
             b.lastError != null -> b.lastError!!
             b.visible -> "💬 표시 중 (앱: ${currentPkg ?: "?"})"
             !AppSettings.chatHelperOn -> "💬 숨김: 채팅 도우미 꺼짐"
-            AppSettings.bubbleMode == 0 -> "💬 숨김: '안 보이기'로 설정됨"
+            AppSettings.bubbleMode == 0 && !appSession -> "💬 숨김: Morago가 닫혀 있음 (Morago를 열면 보임)"
+            AppSettings.bubbleMode == 3 -> "💬 숨김: '접근성 버튼으로만'으로 설정됨"
             moragoActive() -> "💬 숨김: Morago 화면에서는 숨김 (다른 앱으로 가면 보임)"
             else -> "💬 숨김 (앱: ${currentPkg ?: "?"})"
         }
@@ -242,9 +244,10 @@ class ReplyButtonService : AccessibilityService() {
             (manualOn && AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago) ||
             (!dismissed && AppSettings.chatHelperOn && popup?.isShowing != true && !inMorago && !liveNow() &&
             pkg != "com.android.systemui" && when (AppSettings.bubbleMode) {
-                0 -> false
+                0 -> appSession      // Morago를 켜 둔 동안만
                 1 -> typing          // 답장을 입력할 때만 (입력칸이 열려 있을 때)
-                else -> true
+                2 -> true
+                else -> false        // 접근성 버튼으로만
             })
         if (show) b.show() else b.hide()
     }
@@ -328,6 +331,15 @@ class ReplyButtonService : AccessibilityService() {
             if (heard == null || heard.text.isBlank()) { toast("말소리를 알아듣지 못했습니다"); updateBubble(); return@launch }
             showPopup("🎙 " + heard.text)
         }
+    }
+
+    /** Morago 앱이 열려 있는 동안 (닫으면 💬도 사라짐) */
+    private var appSession = false
+    fun setAppSession(on: Boolean) {
+        if (appSession == on) return
+        appSession = on
+        if (on) dismissed = false
+        updateBubble()
     }
 
     /** 접근성 버튼으로 켠 💬 (다시 누르거나 ✕로 끌면 닫힘) */

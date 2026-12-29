@@ -487,13 +487,20 @@ private fun OtherAppsSection() {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
         }, modifier = Modifier.padding(top = 6.dp)) { Text(if (on.value) "접근성 설정 열기" else "접근성 열기 (켜기)") }
         Divider()
-        Text("휴대폰의 접근성 버튼(네모난 사람 모양)을 누르면 💬가 나타나고, 한 번 더 누르면 닫힙니다.",
-            fontSize = 12.sp, color = MColors.purple)
-        val bmodes = listOf("접근성 버튼으로만", "답장 입력할 때도 자동으로", "항상")
-        PickerRow("💬 떠 있는 버튼", bmodes[AppSettings.bubbleMode.coerceIn(0, 2)], bmodes) { i ->
+        val bmodes = listOf("Morago를 켜 둔 동안만 (추천)", "답장 입력할 때만", "항상", "접근성 버튼으로만")
+        PickerRow("💬 떠 있는 버튼", bmodes[AppSettings.bubbleMode.coerceIn(0, 3)], bmodes) { i ->
             AppSettings.updateBubbleMode(i); com.inkas001.morago.core.ReplyButtonService.instance?.updateBubble()
         }
-        Text("💬는 다른 앱에서 입력칸이 열리면 저절로 나타나고, 실시간 통역 중과 Morago 화면에서는 숨습니다. " +
+        if (AppSettings.bubbleMode != 3) {
+            Text("네모난 접근성 버튼이 화면에 남아 있으면: 접근성 → 설치된 앱 → Morago 채팅 도우미 → '바로가기'를 꺼 주세요. " +
+                "💬는 Morago가 직접 띄웁니다.", fontSize = 12.sp, color = Color(0xFFFF9500))
+            TextButton(onClick = {
+                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }) { Text("접근성 바로가기 끄러 가기", color = MColors.purple, fontSize = 13.sp) }
+        }
+        Text("'Morago를 켜 둔 동안만': Morago를 열면 다른 앱에서 💬가 보이고, Morago를 닫으면(뒤로 가기로 끝내거나 최근 앱에서 밀어서 닫기) 💬도 사라집니다. " +
+            "실시간 통역 중과 Morago 화면 안에서는 숨습니다. " +
             "💬를 누르면 화면의 최근 메시지 중에서 골라 번역하고, 끌어서 메시지 위에 놓으면 그 메시지를 바로 번역합니다. 화면 아래 ✕로 끌어다 놓으면 닫힙니다.",
             fontSize = 12.sp, color = MColors.secondaryText)
         // 진단: 접근성 연결 여부와 💬 상태
