@@ -459,21 +459,6 @@ private fun OtherAppsSection() {
         }
         Text("접근성 'Morago 채팅 도우미' " + if (on.value) "· 켜짐 ✓" else "· 꺼짐 — 켜야 💬·팝업이 동작합니다",
             fontSize = 15.sp, color = if (on.value) Color(0xFF1C1C1E) else Color(0xFFFF3B30), modifier = Modifier.padding(top = 8.dp))
-        // 접근성이 저절로 꺼지지 않게: 배터리 최적화 제외
-        val pm = ctx.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-        var batteryFree by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(ctx.packageName)) }
-        if (!batteryFree) {
-            Text("접근성이 자꾸 꺼지면: 배터리 최적화에서 Morago를 빼 주세요.", fontSize = 12.sp, color = Color(0xFFFF3B30))
-            TextButton(onClick = {
-                try {
-                    ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                        android.net.Uri.parse("package:" + ctx.packageName)))
-                } catch (_: Exception) {
-                    ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                }
-                batteryFree = true
-            }) { Text("🔋 배터리 최적화에서 빼기", color = MColors.purple, fontSize = 13.sp) }
-        } else Text("🔋 배터리 최적화 제외됨 ✓", fontSize = 12.sp, color = MColors.secondaryText)
         val lastErr = remember { ctx.getSharedPreferences("bubble", 0).getString("lastError", null) }
         lastErr?.let { Text("최근 막은 오류: $it", fontSize = 11.sp, color = MColors.secondaryText) }
         Text("채팅 입력칸을 열면 💬가 나타납니다. 누르면 메시지를 골라 번역하고 답장을 넣을 수 있습니다. " +
