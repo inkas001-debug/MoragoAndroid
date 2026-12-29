@@ -1170,12 +1170,6 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
                                 menuOpen = false
                                 if (m.hasReplies) exportAsk = "share" else doShare()
                             })
-                            DropdownMenuItem(text = { Text("모두 지우기") }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, null) }, onClick = {
-                                menuOpen = false; m.clearAll()
-                            })
-                            DropdownMenuItem(text = { Text("선택해서 지우기") }, leadingIcon = { Icon(Icons.Filled.EditNote, null) }, onClick = {
-                                menuOpen = false; m.selected.clear(); m.selecting = true
-                            })
                         }
                     }
                     // 소리 선택 (⋯ 옆)
