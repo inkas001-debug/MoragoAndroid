@@ -499,7 +499,7 @@ class ChatPopup(
             val pm = PopupMenu(ctx, v)
             pm.menu.add(0, -1, 0, "자동")
             Lang.all.forEachIndexed { i, l -> pm.menu.add(0, i, i + 1, l.name) }
-            pm.setOnMenuItemClickListener { item -> LiveSubs.fixed = if (item.itemId < 0) null else Lang.all[item.itemId]; LiveSubs.listener?.invoke(); true }
+            pm.setOnMenuItemClickListener { item -> LiveSubs.setLanguage(if (item.itemId < 0) null else Lang.all[item.itemId]); true }
             pm.show()
         }
         val pauseChip = chip("⏸") { v -> LiveSubs.paused = !LiveSubs.paused; v.text = if (LiveSubs.paused) "▶" else "⏸"; LiveSubs.listener?.invoke() }
@@ -532,7 +532,7 @@ class ChatPopup(
         present(card, focusable = false, key = "S2", topBar = bar, fixedHeight = true, defW = 0.75f, defH = 0.30f)
         if (root == null) return
         mode = Mode.SUBS
-        var shown = 0
+        var shown = -1
         fun refresh() {
             val lang = LiveSubs.fixed?.name ?: ("자동" + (LiveSubs.detected?.let { "(${it.name})" } ?: ""))
             langChip.text = "🌐 $lang ▾"
@@ -542,7 +542,8 @@ class ChatPopup(
             val sc = curScroll
             val atBottom = sc == null || sc.scrollY + sc.height >= card.height - dp(40)
             val all = LiveSubs.lines
-            if (all.size != shown) {
+            // 줄이 늘거나 번역이 채워지면 다시 그림
+            if (LiveSubs.version != shown) {
                 list.removeAllViews()
                 val newest = all.lastOrNull { !it.divider && it.epoch == LiveSubs.epoch }
                 all.forEach { s ->
@@ -560,9 +561,12 @@ class ChatPopup(
                         list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { if (now) bottomMargin = dp(18) })
                     }
                 }
-                shown = all.size
+                shown = LiveSubs.version
             }
-            hearingView.visibility = if (LiveSubs.running && LiveSubs.hearing) View.VISIBLE else View.GONE
+            // 말하는 중인 원문 (빠른 인식일 때 바로 보임)
+            val p = LiveSubs.partial
+            hearingView.text = if (p.isNotBlank()) "🎙 $p" else "🎙 …"
+            hearingView.visibility = if (LiveSubs.running && (LiveSubs.hearing || p.isNotBlank())) View.VISIBLE else View.GONE
             empty.visibility = if (all.isEmpty()) View.VISIBLE else View.GONE
             // 맨 아래를 보고 있었으면 새 줄을 따라감 (위로 올려 보면 멈춤)
             if (atBottom) sc?.post { sc.fullScroll(View.FOCUS_DOWN) }
@@ -609,7 +613,9 @@ class ChatPopup(
         }
         fun refresh() {
             inner.removeAllViews()
-            val cur = LiveSubs.lines.filter { !it.divider && it.epoch == LiveSubs.epoch }.takeLast(30)
+            val cur = (LiveSubs.lines.filter { !it.divider && it.epoch == LiveSubs.epoch }.takeLast(30) +
+                // 말하는 중인 원문을 지금 줄로 (번역은 문장이 끝나면)
+                listOfNotNull(LiveSubs.partial.takeIf { it.isNotBlank() }?.let { LiveSubs.Sub(it, "…", null, LiveSubs.epoch) }))
             if (cur.isEmpty()) inner.addView(tv((if (LiveSubs.running) "📺 " else "⏹ ") + LiveSubs.status, Color.WHITE, 13, false))
             cur.forEachIndexed { i, s ->
                 val now = i == cur.lastIndex

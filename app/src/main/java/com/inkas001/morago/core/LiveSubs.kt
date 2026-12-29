@@ -68,14 +68,89 @@ object LiveSubs {
     private var queue = Channel<Pair<ByteArray, Int>>(6, BufferOverflow.DROP_OLDEST)
     private const val RATE = 16000
 
-    private fun post(f: () -> Unit) = main.post { f(); listener?.invoke() }
+    private fun post(f: () -> Unit) = main.post { f(); version++; listener?.invoke() }
 
     @Volatile private var capturing = false
+
+    // ---------- 빠른 방식: 언어를 알면 휴대폰 음성인식으로 (말하는 대로 원문이 바로 보임) ----------
+    /** 말하는 중인 원문 (아직 문장이 안 끝남) */
+    var partial: String = ""; private set
+    /** 화면을 다시 그려야 할 때마다 늘어남 */
+    var version = 0; private set
+    private var appCtx: Context? = null
+    private var device: Hearing? = null
+    @Volatile private var deviceLang: Lang? = null
+    /** 기기 인식 중 소리는 나는데 글자가 안 나온 시간 → 길면 언어가 바뀐 것으로 보고 AI로 다시 확인 */
+    @Volatile private var deafMs = 0
+    private var deviceJob: kotlinx.coroutines.Job? = null
+    val usingDevice get() = device != null
+
+    private fun deviceFor(lang: Lang): Hearing? {
+        val c = appCtx ?: return null
+        val voskOk = VoskModels.isInstalled(c, lang)
+        return when {
+            AppSettings.speechEngine == SpeechEngine.VOSK && voskOk -> VoskPcmHearing(c)
+            Build.VERSION.SDK_INT >= 31 && MlKitSpeech.locale(lang) != null -> MlKitPcmHearing()
+            voskOk -> VoskPcmHearing(c)
+            else -> null
+        }
+    }
+
+    /** 이 언어로 휴대폰 음성인식 시작 (안 되면 AI 방식 그대로) */
+    private fun useDevice(lang: Lang) {
+        if (deviceLang?.id == lang.id && device != null) return
+        stopDevice()
+        val h = deviceFor(lang) ?: return
+        deviceLang = lang
+        deviceJob = mainScope.launch {
+            post { status = "${lang.name} 음성인식 준비 중…" }
+            val ok = try { h.prepare(lang) } catch (e: Exception) { false }
+            if (!ok || !running || deviceLang?.id != lang.id) { deviceLang = null; post { status = "듣는 중…" }; return@launch }
+            h.onPartial = { t -> partial = t; deafMs = 0; post { } }
+            h.onFinal = { t -> deafMs = 0; partial = ""; onDeviceFinal(t, lang) }
+            h.onFail = { why -> post { status = "음성인식 멈춤 · AI로 들어요" }; stopDevice() }
+            h.start()
+            device = h; deafMs = 0
+            post { status = "듣는 중… (빠른 인식 · ${lang.name})" }
+        }
+    }
+
+    /** 언어 고르기 (null = 자동: AI로 알아낸 뒤 빠른 인식) */
+    fun setLanguage(lang: Lang?) {
+        fixed = lang
+        main.post { stopDevice(); if (lang != null && running) useDevice(lang); post { } }
+    }
+
+    private fun stopDevice() {
+        deviceJob?.cancel(); deviceJob = null
+        val h = device; device = null; deviceLang = null; partial = ""
+        try { h?.stop() } catch (_: Exception) {}
+    }
+
+    /** 기기 인식이 한 문장을 끝냄 → 줄을 바로 넣고, 번역은 글자로 빠르게 */
+    private fun onDeviceFinal(text: String, lang: Lang) {
+        val t = text.trim(); if (t.isEmpty()) return
+        val my = ChatAssist.mine()
+        val sub = Sub(t, if (lang.id == my.id) t else "…", lang, epoch)
+        post { lines.add(sub); if (lines.size > 300) lines.removeAt(0) }
+        if (lang.id == my.id) return
+        mainScope.launch {
+            val ctxLines = lines.takeLast(4).map { it.text }
+            val tr = try { TranslationService.translate(t, lang, my, 5000, ctxLines) } catch (e: Exception) { null }
+            post {
+                val i = lines.indexOfFirst { it === sub }
+                if (i >= 0) lines[i] = sub.copy(tr = tr?.takeIf { it.isNotBlank() } ?: "(번역 실패)")
+            }
+        }
+    }
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** 시작 (화면·소리 받기가 이미 허용되어 있어야 함: ScreenHub) */
     fun start(ctx: Context): Boolean {
         if (running) return true
         val r = ScreenHub.playbackRecorder() ?: return false
+        appCtx = ctx.applicationContext
+        deafMs = 0
         running = true; paused = false; detected = null; hearing = false
         synchronized(this) { epoch = 0 }
         post { lines.clear(); status = "듣는 중…" }
@@ -83,6 +158,8 @@ object LiveSubs {
         val q = queue
         scope.launch { for ((pcm, ep) in q) work(pcm, ep) }
         capture(r)
+        // 언어를 직접 골랐으면 처음부터 빠른 인식
+        fixed?.let { useDevice(it) }
         return true
     }
 
@@ -104,6 +181,13 @@ object LiveSubs {
                     bytes[i * 2] = (buf[i].toInt() and 0xff).toByte(); bytes[i * 2 + 1] = (buf[i].toInt() shr 8 and 0xff).toByte()
                 }
                 val ms = n * 1000 / rate
+                // 빠른 인식 중이면 소리를 휴대폰 음성인식으로 바로 넘김
+                if (device != null && !paused) {
+                    InternalAudio.sink?.invoke(bytes, n * 2)
+                    if (peak > 700) deafMs += ms
+                    // 소리는 계속 나는데 8초 넘게 글자가 없음 → 언어가 다를 수 있으니 AI로 다시 확인
+                    if (deafMs > 8000 && fixed == null) { deafMs = 0; main.post { stopDevice(); post { status = "언어 다시 확인 중…" } } }
+                }
                 if (peak > 700) {
                     if (!heard) {
                         // 오래 조용했다가 다시 소리 → 다음 영상
@@ -114,7 +198,9 @@ object LiveSubs {
                 } else { quietMs += ms; silentMs += ms }
                 if (heard) { cur.write(bytes, 0, n * 2); lenMs += ms }
                 if (heard && (quietMs >= 700 || lenMs >= 8000)) {
-                    if (lenMs - quietMs >= 500) { feed(cur.toByteArray(), ep); hadLines = true }
+                    // 빠른 인식 중에는 AI로 보내지 않음 (언어를 알아낼 때만 AI)
+                    if (lenMs - quietMs >= 500 && device == null) feed(cur.toByteArray(), ep)
+                    if (lenMs - quietMs >= 500) hadLines = true
                     cur = ByteArrayOutputStream(); heard = false; quietMs = 0; lenMs = 0
                     setHearing(false)
                 }
@@ -127,6 +213,7 @@ object LiveSubs {
     fun stop(ctx: Context) {
         if (!running) return
         running = false; hearing = false; capturing = false
+        main.post { stopDevice() }
         queue.close()
         post { status = "자막 꺼짐" }
     }
@@ -135,6 +222,7 @@ object LiveSubs {
     internal fun stoppedBySystem(reason: String?) {
         if (!running) return
         running = false; capturing = false; queue.close()
+        main.post { stopDevice() }
         post { status = reason ?: "자막 꺼짐" }
     }
 
@@ -149,6 +237,9 @@ object LiveSubs {
             post { status = "AI 응답 오류로 한 문장을 건너뜀" + (e.message?.takeIf { it.length <= 6 }?.let { " ($it)" } ?: "") }; return }
         if (r == null) { post { status = if (paused) "일시정지" else "듣는 중…" }; return }
         AIUsage.record(r.text.length * 2 + 300)
+        // 언어를 알았으니 다음부터는 휴대폰 음성인식으로 (빠름·AI 사용 줄임)
+        val dl = fixed ?: r.lang
+        if (dl != null && running) main.post { if (device == null) useDevice(dl) }
         post {
             if (r.lang != null) detected = r.lang
             val sub = r.copy(epoch = ep)
