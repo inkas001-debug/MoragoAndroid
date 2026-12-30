@@ -32,6 +32,10 @@ import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -1142,6 +1146,7 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
                         Color(0xFFF2F2F2), if (m.speakOut) MColors.purple else MColors.secondaryText,
                         onClick = { m.speakOut = !m.speakOut; if (!m.speakOut) Speaker.stop() },
                     )
+                    // 누르기: 시작/멈춤 · 길게 누르기: 소리 고르기 (자동 · 마이크 · 내부)
                     TranslateButton(running = m.isRunning, onClick = { startStop() })
                     Box {
                         CircleIcon(Icons.Filled.MoreHoriz, 38, Color(0xFFF2F2F2), MColors.purple, onClick = { menuOpen = true })
@@ -1172,8 +1177,6 @@ fun InterpreterScreen(onBack: () -> Unit, openPhoto: () -> Unit = {}, openConver
                             })
                         }
                     }
-                    // 소리 선택 (⋯ 옆)
-                    SourceToggle()
                     // 대화 번역 (통역 중에는 흐리게, 못 누름)
                     Box(Modifier.alpha(if (m.isRunning) 0.35f else 1f)) {
                         CircleIcon(Icons.Filled.People, 38, Color(0xFFF2F2F2), MColors.purple, onClick = {
@@ -1410,11 +1413,38 @@ private fun TypedReplies(line: Line) {
 }
 
 /** "A 文" 말풍선 두 개 + 아래 "번역" 글자 버튼 (통역 중에는 빨간색 "멈춤") */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TranslateButton(running: Boolean, onClick: () -> Unit) {
+    val m = InterpreterModel
+    val context = LocalContext.current
     val color = if (running) Color(0xFFFF3B30) else MColors.purple
+    var menu by remember { mutableStateOf(false) }
+    // 지금 듣는 곳 (통역 중) / 고른 방식 (멈춤)
+    val badge = if (running) (if (m.internalMode) "🎧" else "🎤") else when (m.sourcePref) { 1 -> "🎤"; 2 -> "🎧"; else -> "A" }
+    fun choose(pref: Int) {
+        menu = false
+        m.sourcePref = pref
+        if (!running) return
+        when {
+            pref == 1 && m.internalMode -> m.switchToMic(context, "마이크로 들어요")
+            pref == 2 && !m.internalMode -> { m.internalDenied = false; m.requestInternal = true }
+        }
+    }
+    Box {
     Column(
-        Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick),
+        Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).combinedClickable(
+            onClick = {
+                // 처음 한 번: 길게 누르면 소리를 고를 수 있다고 알려 줌
+                val pr = context.getSharedPreferences("hints", 0)
+                if (!pr.getBoolean("sourceLongPress", false)) {
+                    pr.edit().putBoolean("sourceLongPress", true).apply()
+                    android.widget.Toast.makeText(context, "번역 버튼을 길게 누르면 소리를 고를 수 있어요 (자동 · 마이크 · 내부)", android.widget.Toast.LENGTH_LONG).show()
+                }
+                onClick()
+            },
+            onLongClick = { menu = true },
+        ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -1424,6 +1454,22 @@ fun TranslateButton(running: Boolean, onClick: () -> Unit) {
             Bubble("文", color, tailLeft = false, modifier = Modifier.align(Alignment.BottomEnd))
         }
         Text(if (running) "멈춤" else "번역", fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.SemiBold, color = color)
+    }
+    // 버튼 안 작은 표시: A(자동) · 🎤 마이크 · 🎧 내부
+    Box(
+        Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp).size(16.dp).clip(CircleShape)
+            .background(Color.White).border(1.dp, color.copy(alpha = 0.5f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) { Text(badge, fontSize = if (badge == "A") 8.sp else 9.sp, fontWeight = FontWeight.Bold, color = color, lineHeight = 10.sp) }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        listOf(0 to "자동 (영상 소리면 내부, 아니면 마이크)", 1 to "🎤 마이크", 2 to "🎧 내부 소리 (다른 앱 소리)").forEach { (p, label) ->
+            DropdownMenuItem(
+                text = { Text(label, fontWeight = if (m.sourcePref == p) FontWeight.Bold else FontWeight.Normal) },
+                leadingIcon = { if (m.sourcePref == p) Text("✓", color = MColors.purple) },
+                onClick = { choose(p) },
+            )
+        }
+    }
     }
 }
 
