@@ -224,10 +224,14 @@ class ReplyButtonService : Service() {
         }
     }
 
+    /** 음성 메시지 표시: 재생 시간(0:05, 1:12, 00:07 · 글자 인식이 '.'이나 'O'로 읽은 것 포함) 또는 '음성' 같은 말 */
     private fun looksVoice(t: String): Boolean {
-        val s = t.trim().lowercase()
-        if (Regex("^\\d{1,2}:\\d{2}(\\s*/\\s*\\d{1,2}:\\d{2})?$").matches(s)) return true
-        return s.length < 40 && listOf("음성", "보이스", "voice", "audio", "ボイス", "音声", "语音", "語音").any { s.contains(it) }
+        val s = t.trim().lowercase().replace('o', '0').replace('O', '0')
+        if (s.length > 24) return false
+        // 채팅 보낸 시각(오전 2:03, 14:03 PM 등)은 제외
+        if (Regex("오전|오후|am|pm|午前|午後|上午|下午").containsMatchIn(s)) return false
+        if (Regex("(^|[^0-9])0?[0-9][:.][0-5][0-9]($|[^0-9])").containsMatchIn(s)) return true
+        return listOf("음성", "보이스", "voice", "audio", "ボイス", "音声", "语音", "語音").any { s.contains(it) }
     }
 
     private fun dropAt(x: Int, y: Int) = withScreen {
@@ -237,8 +241,11 @@ class ReplyButtonService : Service() {
             val pad = dp(14)
             val hit = blocks.filter { (r, _) -> Rect(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad).contains(x, y) }
                 .minByOrNull { it.first.width() * it.first.height() }
+            // 재생 버튼·파형 위에 놓아도: 같은 줄(위아래 48dp 안)에 재생 시간이 있으면 음성 메시지
+            val row = dp(48)
+            val voiceNear = blocks.any { (r, t) -> kotlin.math.abs(r.centerY() - y) < row && kotlin.math.abs(r.centerX() - x) < resources.displayMetrics.widthPixels * 0.45 && looksVoice(t) }
             when {
-                hit != null && looksVoice(hit.second) -> startVoiceGrab()
+                (hit != null && looksVoice(hit.second)) || ((hit == null || hit.second.length <= 12) && voiceNear) -> startVoiceGrab()
                 hit != null -> showPopup(hit.second)
                 else -> {
                     // 주변에 글자가 거의 없으면 영상으로 보고 자막 시작
